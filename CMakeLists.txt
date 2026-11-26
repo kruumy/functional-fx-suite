@@ -33,7 +33,7 @@ set(FFX_EFFECTS shake tint rays glow ultraglow glowaura glowdark glowrings glint
     distort distortblur distortchroma distortrgb warpchroma warpfisheye warppuddle zblur blurmocurves
     pseudocolor psykoblobs psykostripes ascii rollingbar zdefocus lensflare timewarprgb
     timedisplace motiondetect freezeframe jitterframes reverseedits lensdirt digitize
-    heatdistortion edgeextend motionwarp tiltshift)
+    heatdistortion edgeextend motionwarp tiltshift datamosh slitscan crt dither)
 
 add_library(${PROJECT_NAME} STATIC
     src/core/blur.cpp
@@ -42,6 +42,7 @@ add_library(${PROJECT_NAME} STATIC
     src/core/edges.cpp
     src/core/fft.cpp
     src/core/flare.cpp
+    src/core/flow.cpp
     src/core/glow.cpp
     src/core/mask.cpp
     src/core/mip.cpp
@@ -53,12 +54,15 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/badcolors.cpp
     src/effects/blurmocurves.cpp
     src/effects/catalog.cpp
+    src/effects/crt.cpp
+    src/effects/datamosh.cpp
     src/effects/digitaldamage.cpp
     src/effects/digitize.cpp
     src/effects/distort.cpp
     src/effects/distortblur.cpp
     src/effects/distortchroma.cpp
     src/effects/distortrgb.cpp
+    src/effects/dither.cpp
     src/effects/duotone.cpp
     src/effects/edgecolorize.cpp
     src/effects/edgedetect.cpp
@@ -92,6 +96,7 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/rollingbar.cpp
     src/effects/scanlines.cpp
     src/effects/shake.cpp
+    src/effects/slitscan.cpp
     src/effects/tiltshift.cpp
     src/effects/timewarprgb.cpp
     src/effects/timedisplace.cpp
@@ -191,6 +196,10 @@ if(FFX_BUILD_AE)
         ffx_add_ae_plugin(edgeextend CATEGORY "Functional Stylize" EXPAND)
         ffx_add_ae_plugin(motionwarp CATEGORY "Functional Distort" WIDE_TIME)
         ffx_add_ae_plugin(tiltshift CATEGORY "Functional Blur")
+        ffx_add_ae_plugin(datamosh CATEGORY "Functional Time" WIDE_TIME)
+        ffx_add_ae_plugin(slitscan CATEGORY "Functional Time" WIDE_TIME)
+        ffx_add_ae_plugin(crt CATEGORY "Functional Stylize")
+        ffx_add_ae_plugin(dither CATEGORY "Functional Stylize")
         if(FFX_BUILD_TESTS AND WIN32)
             ffx_add_host_test(ae "${FFX_AE_SDK_DIR}/Headers" "${FFX_AE_SDK_DIR}/Headers/SP")
             target_compile_definitions(ae_host_test PRIVATE _WINDOWS)

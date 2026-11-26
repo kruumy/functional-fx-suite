@@ -2,6 +2,7 @@
 #include "core/parallel.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace functional_fx_suite::core
 {
@@ -64,15 +65,26 @@ namespace functional_fx_suite::core
 
     buffer box_mean(const image& src, int k)
     {
+        return box_mean(src, k, src.bounds.x0, src.bounds.y0);
+    }
+
+    buffer box_mean(const image& src, int k, int origin_x, int origin_y)
+    {
         const rect& b = src.bounds;
         const int channels = src.channels;
-        buffer out(rect{0, 0, (b.width() + k - 1) / k, (b.height() + k - 1) / k}, channels);
+        const auto cell = [k](int p, int origin) {
+            return static_cast<int>(std::floor(static_cast<double>(p - origin) / k));
+        };
+        buffer out(b.empty() ? rect{}
+                             : rect{cell(b.x0, origin_x), cell(b.y0, origin_y), cell(b.x1 - 1, origin_x) + 1,
+                                    cell(b.y1 - 1, origin_y) + 1},
+                   channels);
         parallel::for_pixels(out.view().bounds, [&](int i, int j) {
             std::array<double, 4> sum{};
             int n = 0;
-            for (int y = b.y0 + j * k; y < std::min(b.y1, b.y0 + (j + 1) * k); ++y)
+            for (int y = std::max(b.y0, origin_y + j * k); y < std::min(b.y1, origin_y + (j + 1) * k); ++y)
             {
-                for (int x = b.x0 + i * k; x < std::min(b.x1, b.x0 + (i + 1) * k); ++x)
+                for (int x = std::max(b.x0, origin_x + i * k); x < std::min(b.x1, origin_x + (i + 1) * k); ++x)
                 {
                     const float* s = src.at(x, y);
                     for (int c = 0; c < channels; ++c)

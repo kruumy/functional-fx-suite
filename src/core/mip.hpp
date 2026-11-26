@@ -35,4 +35,6 @@ namespace functional_fx_suite::core
     // mean of each k x k cell of src from its bounds' corner, edge cells over the pixels they hold;
     // bounds {0, 0, ceil(width / k), ceil(height / k)}, src's channels
     [[nodiscard]] buffer box_mean(const image& src, int k);
+    // box_mean on a grid with a cell corner at (origin_x, origin_y), bounds the indices of the cells src touches
+    [[nodiscard]] buffer box_mean(const image& src, int k, int origin_x, int origin_y);
 } // namespace functional_fx_suite::core

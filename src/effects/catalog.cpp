@@ -2,12 +2,15 @@
 #include "effects/ascii.hpp"
 #include "effects/badcolors.hpp"
 #include "effects/blurmocurves.hpp"
+#include "effects/crt.hpp"
+#include "effects/datamosh.hpp"
 #include "effects/digitaldamage.hpp"
 #include "effects/digitize.hpp"
 #include "effects/distort.hpp"
 #include "effects/distortblur.hpp"
 #include "effects/distortchroma.hpp"
 #include "effects/distortrgb.hpp"
+#include "effects/dither.hpp"
 #include "effects/duotone.hpp"
 #include "effects/edgecolorize.hpp"
 #include "effects/edgedetect.hpp"
@@ -41,6 +44,7 @@
 #include "effects/rollingbar.hpp"
 #include "effects/scanlines.hpp"
 #include "effects/shake.hpp"
+#include "effects/slitscan.hpp"
 #include "effects/tiltshift.hpp"
 #include "effects/timedisplace.hpp"
 #include "effects/timewarprgb.hpp"
@@ -61,7 +65,7 @@ namespace functional_fx_suite::effects::catalog
 {
     std::span<const core::effect* const> all()
     {
-        static const std::array<const core::effect*, 55> EFFECTS{
+        static const std::array<const core::effect*, 59> EFFECTS{
             &shake::get(),         &tint::get(),          &rays::get(),         &glow::get(),
             &ultraglow::get(),     &glowaura::get(),      &glowdark::get(),     &glowrings::get(),
             &glint::get(),         &hotspots::get(),      &edgerays::get(),     &vignette::get(),
@@ -75,7 +79,8 @@ namespace functional_fx_suite::effects::catalog
             &rollingbar::get(),    &zdefocus::get(),      &lensflare::get(),    &timewarprgb::get(),
             &timedisplace::get(),  &motiondetect::get(),  &freezeframe::get(),  &jitterframes::get(),
             &reverseedits::get(),  &lensdirt::get(),      &digitize::get(),     &heatdistortion::get(),
-            &edgeextend::get(),    &motionwarp::get(),    &tiltshift::get()};
+            &edgeextend::get(),    &motionwarp::get(),    &tiltshift::get(),    &datamosh::get(),
+            &slitscan::get(),      &crt::get(),           &dither::get()};
         return EFFECTS;
     }
 

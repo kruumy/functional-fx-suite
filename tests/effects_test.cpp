@@ -16,6 +16,7 @@
 #include <format>
 #include <numbers>
 #include <numeric>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -1591,6 +1592,143 @@ namespace functional_fx_suite::tests::effects_test
                       0.3f,
               "f_jitterframes shows the frame it jumped to");
     }
+    static void slit_scans()
+    {
+        const core::effect& fx = *effects::catalog::find("f_slitscan");
+        const core::rect r{0, 0, 32, 24};
+        const core::buffer now = gray(r, 0.5f);
+        const core::buffer earlier = gray(r, 0.2f);
+        const core::buffer two_back = gray(r, 0.9f);
+        const std::array<offset_frame, 2> frames{{{-1, earlier.view()}, {-2, two_back.view()}}};
+        const auto scan = [](double span, double angle) {
+            return [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "time_span", span);
+                set(fx, v, "angle", angle);
+                set(fx, v, "interp_frames", 0.0);
+            };
+        };
+
+        core::param_values v(fx.params);
+        check(fx.frame_offsets(v, 12).size() == 30, "f_slitscan defaults need the last 30 frames");
+        scan(2.0, 0.0)(fx, v);
+        check(fx.frame_offsets(v, 12) == std::vector<int>{-2, -1}, "f_slitscan reads back to Time Span");
+
+        const run_result down = run("f_slitscan", now.view(), scan(2.0, 0.0), 0.5, nullptr, frames);
+        check(down.out.view().at(5, 0)[0] == 0.5f && down.out.view().at(5, 12)[0] == 0.2f &&
+                  down.out.view().at(5, 23)[0] == 0.9f,
+              "f_slitscan delays each row more from top to bottom");
+        const run_result left = run("f_slitscan", now.view(), scan(2.0, 90.0), 0.5, nullptr, frames);
+        check(left.out.view().at(0, 5)[0] == 0.9f && left.out.view().at(31, 5)[0] == 0.5f,
+              "f_slitscan Angle 90 delays from right to left");
+        check(run("f_slitscan", now.view(), scan(0.0, 0.0), 0.5, nullptr, frames).max_diff == 0.0 && fetched.empty(),
+              "f_slitscan Time Span 0 is identity and reads no frame");
+    }
+
+    static void datamoshes()
+    {
+        const core::effect& fx = *effects::catalog::find("f_datamosh");
+        // a soft dot at x = cx
+        const auto dot = [](int cx) {
+            core::buffer b = gray(core::rect{0, 0, 64, 48}, 0.0f);
+            for (int y = 0; y < 48; ++y)
+            {
+                for (int x = 0; x < 64; ++x)
+                {
+                    b.view().at(x, y)[0] = std::exp(-((x - cx) * (x - cx) + (y - 24) * (y - 24)) / 72.0f);
+                }
+            }
+            return b;
+        };
+        const core::buffer src = dot(26);
+        const core::buffer key = dot(24);
+        const core::buffer still = gray(src.view().bounds, 0.3f);
+        const std::array<offset_frame, 1> moved{{{-1, key.view()}}};
+        const std::array<offset_frame, 1> flat{{{-1, still.view()}}};
+        // with Keyframe Every 4, frame 12 is a keyframe and frame 13 is one past it
+        const auto every4 = [](double amount) {
+            return [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "keyframe_every", 4.0);
+                set(fx, v, "amount", amount);
+                set(fx, v, "block_size", 0.0);
+            };
+        };
+        const double keyframe = 12.0 / 24.0;
+        const double after = 13.0 / 24.0;
+
+        core::param_values v(fx.params);
+        every4(1.0)(fx, v);
+        check(fx.frame_offsets(v, 15) == std::vector<int>{-3, -2, -1} && fx.frame_offsets(v, 12).empty(),
+              "f_datamosh reads every frame since the keyframe");
+        check(run("f_datamosh", src.view(), every4(1.0), keyframe, nullptr, moved).max_diff == 0.0 && fetched.empty(),
+              "f_datamosh shows the clip on a keyframe");
+        const run_result held = run("f_datamosh", src.view(), every4(1.0), after, nullptr, flat);
+        check(std::abs(held.out.view().at(26, 24)[0] - 0.3f) < 1e-5f,
+              "f_datamosh keeps the pixels of the keyframe instead of the new frame");
+        const run_result dragged = run("f_datamosh", src.view(), every4(1.0), after, nullptr, moved);
+        const auto red = [&](const run_result& res, int x) {
+            return res.out.view().at(x, 24)[0] - key.view().at(x, 24)[0];
+        };
+        check(red(dragged, 28) > 0.05f && red(dragged, 20) < -0.05f,
+              "f_datamosh drags the keyframe along the motion of the clip");
+        const run_result frozen = run("f_datamosh", src.view(), every4(0.0), after, nullptr, moved);
+        check(std::abs(red(frozen, 28)) < 1e-6f && std::abs(red(frozen, 20)) < 1e-6f,
+              "f_datamosh Amount 0 holds the keyframe");
+        check(run("f_datamosh", src.view(), every4(1.0), after).out.view().at(26, 24)[3] == 0.0f,
+              "f_datamosh is transparent when the host has no keyframe");
+    }
+
+    static void screens()
+    {
+        const core::buffer src = card(64, 48);
+        const auto none = [](const core::effect&, core::param_values&) {};
+
+        check(run("f_crt", src.view(),
+                  [](const core::effect& fx, core::param_values& v) {
+                      for (const std::string_view name : {"mask_strength", "scanlines", "curvature", "glow"})
+                      {
+                          set(fx, v, name, 0.0);
+                      }
+                      set(fx, v, "brightness", 1.0);
+                  }).max_diff < 1e-6,
+              "f_crt without mask, scan lines, curvature or glow is identity");
+        check(run("f_crt", src.view(), none).max_diff > 0.05, "f_crt changes the image by default");
+        const run_result bent = run("f_crt", src.view(), [](const core::effect& fx, core::param_values& v) {
+            set(fx, v, "curvature", 0.5);
+            set(fx, v, "glow", 0.0);
+        });
+        check(bent.out.view().at(0, 0)[3] == 0.0f && bent.out.view().at(32, 24)[3] == 1.0f,
+              "f_crt Curvature leaves the corners past the glass dark");
+
+        const core::buffer quarter = gray(src.view().bounds, 0.25f);
+        const auto dithered = [](double method, double amount, double pixel_size) {
+            return [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "method", method);
+                set(fx, v, "amount", amount);
+                set(fx, v, "pixel_size", pixel_size);
+            };
+        };
+        check(run("f_dither", quarter.view(), dithered(0.0, 0.0, 0.0)).out.view().at(10, 10)[0] == 0.0f,
+              "f_dither Amount 0 rounds to the nearest level");
+        for (const double method : {0.0, 1.0})
+        {
+            const run_result res = run("f_dither", quarter.view(), dithered(method, 1.0, 0.0));
+            const auto values = std::span(res.out.view().data, static_cast<std::size_t>(64 * 48 * 4));
+            const bool two_levels = std::ranges::all_of(values, [](float c) { return c == 0.0f || c == 1.0f; });
+            const double mean = 0.25 + (res.sum_diff / (64.0 * 48.0 * 3.0));
+            check(two_levels && std::abs(mean - 0.25) < 0.03,
+                  std::format("f_dither method {} keeps the mean with two levels ({})", method, mean));
+        }
+        const run_result cells = run("f_dither", quarter.view(), dithered(0.0, 1.0, 4.0 / 64.0));
+        check(std::ranges::all_of(std::array{1, 2, 3},
+                                  [&](int i) { return cells.out.view().at(i, i)[0] == cells.out.view().at(0, 0)[0]; }),
+              "f_dither Pixel Size dithers whole cells");
+        const run_result mono = run("f_dither", src.view(), [](const core::effect& fx, core::param_values& v) {
+            set(fx, v, "monochrome", 1.0);
+        });
+        const float* m = mono.out.view().at(12, 30);
+        check(m[0] == m[1] && m[1] == m[2], "f_dither Monochrome is gray");
+        check(run("f_dither", src.view(), none).max_diff > 0.05, "f_dither changes the image by default");
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -1616,5 +1754,8 @@ int main()
     functional_fx_suite::tests::effects_test::motion_detects();
     functional_fx_suite::tests::effects_test::motion_warps();
     functional_fx_suite::tests::effects_test::retimes();
+    functional_fx_suite::tests::effects_test::slit_scans();
+    functional_fx_suite::tests::effects_test::datamoshes();
+    functional_fx_suite::tests::effects_test::screens();
     return functional_fx_suite::tests::finish("");
 }

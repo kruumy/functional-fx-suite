@@ -1,9 +1,8 @@
 #include "effects/timedisplace.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/retime.hpp"
 #include <algorithm>
 #include <array>
-#include <cmath>
 
 namespace functional_fx_suite::effects::timedisplace
 {
@@ -21,8 +20,6 @@ namespace functional_fx_suite::effects::timedisplace
     using core::param;
 
     static constexpr double UNBOUNDED = 1e6;
-    // every frame between the two shifts is requested from the host, so their distance is capped
-    static constexpr double MAX_SPAN = 1000;
 
     // the shifts are in frames
     static constexpr std::array<param, static_cast<std::size_t>(p::count)> PARAMS{
@@ -45,59 +42,27 @@ namespace functional_fx_suite::effects::timedisplace
     {
         double black;
         double white;
-        double lo;
-        double hi;
-        bool interp;
+        core::retime::span span;
 
         shift_range(const core::param_values& v, int frame)
             : black(v.scalar(p::black_time_shift)),
-              white(std::clamp(v.scalar(p::white_time_shift), black - MAX_SPAN, black + MAX_SPAN)),
-              lo(std::min(black, white)), hi(std::max(black, white)), interp(v.toggle(p::interp_frames))
+              white(std::clamp(v.scalar(p::white_time_shift), black - core::retime::MAX_SPAN,
+                               black + core::retime::MAX_SPAN)),
+              span{.lo = std::min(black, white), .hi = std::max(black, white), .interp = v.toggle(p::interp_frames)}
         {
             if (v.choice(p::shift_relative_to) == 0)
             {
                 black -= frame;
                 white -= frame;
-                lo -= frame;
-                hi -= frame;
+                span.lo -= frame;
+                span.hi -= frame;
             }
-        }
-
-        // the whole frames that range touches
-        [[nodiscard]] int first() const
-        {
-            return static_cast<int>(interp ? std::floor(lo) : std::round(lo));
-        }
-        [[nodiscard]] int last() const
-        {
-            return static_cast<int>(interp ? std::ceil(hi) : std::round(hi));
-        }
-
-        // how much of frame `n` a pixel `shift` frames from now gets: the nearest frame, or the two around it
-        [[nodiscard]] double weight(double shift, int n) const
-        {
-            if (!interp)
-            {
-                return n == std::round(shift) ? 1.0 : 0.0;
-            }
-            const double k = std::floor(shift);
-            const double t = shift - k;
-            return n == k ? 1.0 - t : n == k + 1.0 ? t : 0.0;
         }
     };
 
     static std::vector<int> frame_offsets(const core::param_values& v, int frame)
     {
-        const shift_range r(v, frame);
-        std::vector<int> offsets;
-        for (int n = r.first(); n <= r.last(); ++n)
-        {
-            if (n != 0)
-            {
-                offsets.push_back(n);
-            }
-        }
-        return offsets;
+        return shift_range(v, frame).span.offsets();
     }
 
     static void render(const core::render_args& args)
@@ -112,55 +77,10 @@ namespace functional_fx_suite::effects::timedisplace
                                                      v.scalar(p::blur_matte), false);
         const core::image& m = matte.view();
 
-        const core::image& dst = args.dst;
-        const auto width = static_cast<std::size_t>(dst.bounds.width());
-        const auto index = [&](int x, int y) {
-            return static_cast<std::size_t>(y - dst.bounds.y0) * width + static_cast<std::size_t>(x - dst.bounds.x0);
-        };
-        std::vector<double> shifts(width * static_cast<std::size_t>(dst.bounds.height()));
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
+        core::retime::render_shifts(args, r.span, [&](int x, int y) {
             const double k = m.bounds.contains(x, y) ? std::clamp(*m.at(x, y), 0.0f, 1.0f) : 0.0f;
-            // clamped so rounding can't step outside the frames the host was asked for
-            shifts[index(x, y)] = std::clamp(r.black + k * (r.white - r.black), r.lo, r.hi);
-            std::fill_n(dst.at(x, y), 4, 0.0f);
+            return r.black + k * (r.white - r.black);
         });
-
-        // only the frames some pixel reads are fetched, one at a time
-        std::vector<char> used(static_cast<std::size_t>(r.last() - r.first() + 1));
-        for (const double s : shifts)
-        {
-            const int k = static_cast<int>(r.interp ? std::floor(s) : std::round(s));
-            used[static_cast<std::size_t>(k - r.first())] = 1;
-            if (r.interp && s > k)
-            {
-                used[static_cast<std::size_t>(k + 1 - r.first())] = 1;
-            }
-        }
-        for (int n = r.first(); n <= r.last(); ++n)
-        {
-            if (used[static_cast<std::size_t>(n - r.first())] == 0)
-            {
-                continue;
-            }
-            const core::buffer fetched = n == 0 ? core::buffer{} : args.frame_at(n);
-            const core::image& img = n == 0 ? args.src : fetched.view();
-            if (img.data == nullptr)
-            {
-                continue; // a frame the host has none of is transparent
-            }
-            core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-                const auto w = static_cast<float>(r.weight(shifts[index(x, y)], n));
-                if (w > 0.0f && img.bounds.contains(x, y))
-                {
-                    const float* s = img.at(x, y);
-                    float* d = dst.at(x, y);
-                    for (int c = 0; c < 4; ++c)
-                    {
-                        d[c] += w * s[c];
-                    }
-                }
-            });
-        }
     }
 
     const core::effect& get()
