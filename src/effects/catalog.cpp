@@ -41,6 +41,7 @@
 #include "effects/rollingbar.hpp"
 #include "effects/scanlines.hpp"
 #include "effects/shake.hpp"
+#include "effects/tiltshift.hpp"
 #include "effects/timedisplace.hpp"
 #include "effects/timewarprgb.hpp"
 #include "effects/tint.hpp"
@@ -60,7 +61,7 @@ namespace functional_fx_suite::effects::catalog
 {
     std::span<const core::effect* const> all()
     {
-        static const std::array<const core::effect*, 54> EFFECTS{
+        static const std::array<const core::effect*, 55> EFFECTS{
             &shake::get(),         &tint::get(),          &rays::get(),         &glow::get(),
             &ultraglow::get(),     &glowaura::get(),      &glowdark::get(),     &glowrings::get(),
             &glint::get(),         &hotspots::get(),      &edgerays::get(),     &vignette::get(),
@@ -74,7 +75,7 @@ namespace functional_fx_suite::effects::catalog
             &rollingbar::get(),    &zdefocus::get(),      &lensflare::get(),    &timewarprgb::get(),
             &timedisplace::get(),  &motiondetect::get(),  &freezeframe::get(),  &jitterframes::get(),
             &reverseedits::get(),  &lensdirt::get(),      &digitize::get(),     &heatdistortion::get(),
-            &edgeextend::get(),    &motionwarp::get()};
+            &edgeextend::get(),    &motionwarp::get(),    &tiltshift::get()};
         return EFFECTS;
     }
 

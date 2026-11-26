@@ -161,7 +161,7 @@ namespace functional_fx_suite::effects::motionwarp
         const core::buffer matte = core::mask::build(args, core::mask::luma_or_alpha(v.choice(p::matte_use)),
                                                      v.scalar(p::blur_matte), v.toggle(p::invert_matte));
         const double amount = v.scalar(p::amount);
-        const double turns = v.scalar(p::direction) / 360.0;
+        const double turns = v.scalar(p::direction) / -360.0;
         const double threshold = v.scalar(p::threshold) * core::XY_PER_FRAME_UNIT;
         const double xy_per_px = core::XY_PER_FRAME_UNIT / args.geometry.width;
 

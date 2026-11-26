@@ -922,6 +922,49 @@ namespace functional_fx_suite::tests::effects_test
         check(std::abs(zone.out.view().at(5, 5)[0] - 0.6f * src.view().at(5, 5)[0]) < 1e-5,
               "f_zblur In Focus Zone darkens what is out of focus");
 
+        check(run("f_tiltshift", src.view(),
+                  [](const core::effect& fx, core::param_values& v) {
+                      set(fx, v, "blur_width", 0.0);
+                  }).max_diff < 1e-5,
+              "f_tiltshift without blur is identity");
+        const auto tilt = [&](double shape, double angle = 0.0, double center = 0.0) {
+            return run("f_tiltshift", src.view(), [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "blur_width", 1.0);
+                set(fx, v, "shape", shape);
+                set(fx, v, "angle", angle);
+                set(fx, v, "center", center);
+            });
+        };
+        const auto changed = [&](const run_result& r, int y, int x0, int x1) {
+            double d = 0.0;
+            for (int x = x0; x < x1; ++x)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    d = std::max(d, static_cast<double>(std::abs(r.out.view().at(x, y)[c] - src.view().at(x, y)[c])));
+                }
+            }
+            return d;
+        };
+        const run_result band = tilt(0.0);
+        check(changed(band, 24, 0, 64) < 1e-5 && changed(band, 2, 0, 64) > 0.05,
+              "f_tiltshift keeps the band sharp and blurs away from it");
+        const run_result circle = tilt(1.0);
+        check(changed(circle, 24, 30, 34) < 1e-5 && changed(circle, 24, 0, 8) > 0.05,
+              "f_tiltshift Radial keeps the centre sharp and blurs the sides");
+        // clockwise like the other Rotate params: at 45 the band runs from top left to bottom right
+        const run_result tilted = tilt(0.0, 45.0);
+        check(changed(tilted, 34, 42, 43) < 1e-5 && changed(tilted, 14, 36, 48) > 0.05,
+              "f_tiltshift Angle turns the band clockwise");
+        // Center 0.25 is a quarter frame width right and up: pixel (48, 8)
+        const run_result moved_circle = tilt(1.0, 0.0, 0.25);
+        check(changed(moved_circle, 8, 47, 49) < 1e-5 && changed(moved_circle, 24, 28, 36) > 0.05,
+              "f_tiltshift Radial follows Center");
+        const run_result tilt_zone = run(
+            "f_tiltshift", src.view(), [](const core::effect& fx, core::param_values& v) { set(fx, v, "show", 1.0); });
+        check(std::abs(tilt_zone.out.view().at(5, 2)[0] - 0.6f * src.view().at(5, 2)[0]) < 1e-5,
+              "f_tiltshift In Focus Zone darkens what is out of focus");
+
         // the FFT against a direct DFT on a length with every radix
         const core::fft::plan plan(60);
         std::vector<core::fft::complex> signal(60);
