@@ -9,11 +9,11 @@ Each plugin runs fully locally: no settings files, no network, no licensing.
 |---|---|
 | Adjust | `f_badcolors`, `f_duotone`, `f_hotspots`, `f_pseudocolor`, `f_tint`, `f_tritone` |
 | Blur | `f_blurmocurves`, `f_tiltshift`, `f_zblur`, `f_zdefocus` |
-| Distort | `f_distort`, `f_distortblur`, `f_distortchroma`, `f_distortrgb`, `f_heatdistortion`, `f_motionwarp`, `f_shake`, `f_warpchroma`, `f_warpfisheye`, `f_warppuddle` |
+| Distort | `f_distort`, `f_distortblur`, `f_distortchroma`, `f_distortrgb`, `f_heatdistortion`, `f_melt`, `f_motionwarp`, `f_shake`, `f_warpchroma`, `f_warpfisheye`, `f_warppuddle` |
 | Lighting | `f_edgerays`, `f_flicker`, `f_glint`, `f_glow`, `f_glowaura`, `f_glowdark`, `f_glowrings`, `f_lensdirt`, `f_lensflare`, `f_rays`, `f_ultraglow` |
 | Render | `f_psykoblobs`, `f_psykostripes` |
-| Stylize | `f_ascii`, `f_crt`, `f_digitaldamage`, `f_digitize`, `f_dither`, `f_edgecolorize`, `f_edgedetect`, `f_edgeextend`, `f_filmdamage`, `f_halftone`, `f_halftonecolor`, `f_jpegdamage`, `f_mosaic`, `f_pixelsort`, `f_rollingbar`, `f_scanlines`, `f_tvdamage`, `f_vignette` |
-| Time | `f_datamosh`, `f_freezeframe`, `f_jitterframes`, `f_motiondetect`, `f_reverseedits`, `f_slitscan`, `f_timedisplace`, `f_timewarprgb` |
+| Stylize | `f_ascii`, `f_bitshift`, `f_crt`, `f_digitaldamage`, `f_digitize`, `f_dither`, `f_edgecolorize`, `f_edgedetect`, `f_edgeextend`, `f_filmdamage`, `f_halftone`, `f_halftonecolor`, `f_jpegdamage`, `f_mosaic`, `f_pixelsort`, `f_rollingbar`, `f_scanlines`, `f_tvdamage`, `f_vignette` |
+| Time | `f_datamosh`, `f_flowvectors`, `f_freezeframe`, `f_jitterframes`, `f_motiondetect`, `f_reverseedits`, `f_slitscan`, `f_timedisplace`, `f_timewarprgb` |
 
 ## Build
 

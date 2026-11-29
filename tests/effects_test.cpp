@@ -14,6 +14,7 @@
 #include <cmath>
 #include <complex>
 #include <format>
+#include <functional>
 #include <numbers>
 #include <numeric>
 #include <ranges>
@@ -1624,21 +1625,23 @@ namespace functional_fx_suite::tests::effects_test
               "f_slitscan Time Span 0 is identity and reads no frame");
     }
 
+    // a soft red dot at (cx, 24) on black
+    static core::buffer dot(int cx)
+    {
+        core::buffer b = gray(core::rect{0, 0, 64, 48}, 0.0f);
+        for (int y = 0; y < 48; ++y)
+        {
+            for (int x = 0; x < 64; ++x)
+            {
+                b.view().at(x, y)[0] = std::exp(-((x - cx) * (x - cx) + (y - 24) * (y - 24)) / 72.0f);
+            }
+        }
+        return b;
+    }
+
     static void datamoshes()
     {
         const core::effect& fx = *effects::catalog::find("f_datamosh");
-        // a soft dot at x = cx
-        const auto dot = [](int cx) {
-            core::buffer b = gray(core::rect{0, 0, 64, 48}, 0.0f);
-            for (int y = 0; y < 48; ++y)
-            {
-                for (int x = 0; x < 64; ++x)
-                {
-                    b.view().at(x, y)[0] = std::exp(-((x - cx) * (x - cx) + (y - 24) * (y - 24)) / 72.0f);
-                }
-            }
-            return b;
-        };
         const core::buffer src = dot(26);
         const core::buffer key = dot(24);
         const core::buffer still = gray(src.view().bounds, 0.3f);
@@ -1729,6 +1732,246 @@ namespace functional_fx_suite::tests::effects_test
         check(m[0] == m[1] && m[1] == m[2], "f_dither Monochrome is gray");
         check(run("f_dither", src.view(), none).max_diff > 0.05, "f_dither changes the image by default");
     }
+
+    static void flow_vectors()
+    {
+        const auto none = [](const core::effect&, core::param_values&) {};
+        const core::buffer src = dot(26);
+        const core::buffer key = dot(24);
+        const std::array<offset_frame, 1> moved{{{-1, key.view()}}};
+
+        check(run("f_flowvectors", src.view(), none).max_diff == 0.0,
+              "f_flowvectors without an earlier frame is identity");
+        const auto only = [](double opacity) {
+            return [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "output", 1.0);
+                set(fx, v, "opacity", opacity);
+                set(fx, v, "line_width", 2.0 / 64.0);
+            };
+        };
+        const run_result drawn = run("f_flowvectors", src.view(), only(1.0), 0.5, nullptr, moved);
+        const auto alphas = std::views::iota(0, 64 * 48) |
+                            std::views::transform([&](int i) { return drawn.out.view().data[(i * 4) + 3]; });
+        check(std::ranges::max(alphas) > 0.5f && drawn.out.view().at(2, 2)[3] == 0.0f,
+              "f_flowvectors draws lines only where the clip moves");
+        check(std::ranges::all_of(
+                  std::span(run("f_flowvectors", src.view(), only(0.0), 0.5, nullptr, moved).out.view().data,
+                            static_cast<std::size_t>(64 * 48 * 4)),
+                  [](float c) { return c == 0.0f; }),
+              "f_flowvectors Vectors Only at Opacity 0 is empty");
+        const run_result down = run(
+            "f_flowvectors", src.view(),
+            [&](const core::effect& fx, core::param_values& v) {
+                only(1.0)(fx, v);
+                set(fx, v, "rotate", 90.0);
+                set(fx, v, "length", 10.0);
+            },
+            0.5, nullptr, moved);
+        const auto below = std::views::iota(36, 44) | std::views::transform([&](int y) {
+                               return std::ranges::max(std::views::iota(20, 32) | std::views::transform([&](int x) {
+                                                           return down.out.view().at(x, y)[3];
+                                                       }));
+                           });
+        check(std::ranges::max(below) > 0.5f, "f_flowvectors Rotate turns the lines, drawn across row bands");
+        const auto scattered = [&](const core::effect& fx, core::param_values& v) {
+            only(1.0)(fx, v);
+            set(fx, v, "randomness", 1.0);
+            set(fx, v, "style", 2.0);
+            set(fx, v, "length_mode", 1.0);
+        };
+        const double dots = run("f_flowvectors", src.view(), scattered, 0.5, nullptr, moved).sum_diff;
+        check(dots != run("f_flowvectors", src.view(), only(1.0), 0.5, nullptr, moved).sum_diff &&
+                  dots == run("f_flowvectors", src.view(), scattered, 0.5, nullptr, moved).sum_diff,
+              "f_flowvectors scattered dots are repeatable");
+        const auto alpha_sum = [](const run_result& r, int y0, int y1) {
+            double sum = 0.0;
+            for (int y = y0; y < y1; ++y)
+            {
+                for (int x = 0; x < 64; ++x)
+                {
+                    sum += r.out.view().at(x, y)[3];
+                }
+            }
+            return sum;
+        };
+        const auto drawn_with = [&](std::string_view name, double value) {
+            return run(
+                "f_flowvectors", src.view(),
+                [&](const core::effect& fx, core::param_values& v) {
+                    only(1.0)(fx, v);
+                    set(fx, v, "style", 0.0);
+                    set(fx, v, "rotate", 90.0);
+                    set(fx, v, "length", 10.0);
+                    set(fx, v, name, value);
+                },
+                0.5, nullptr, moved);
+        };
+        check(alpha_sum(drawn_with("line_width", 0.0), 0, 48) == 0.0, "f_flowvectors Line Width 0 draws nothing");
+        check(alpha_sum(drawn_with("taper", 1.0), 0, 48) < alpha_sum(drawn_with("taper", 0.0), 0, 48),
+              "f_flowvectors Taper thins the lines");
+        check(alpha_sum(drawn_with("centered", 1.0), 0, 12) > alpha_sum(drawn_with("centered", 0.0), 0, 12) + 1.0,
+              "f_flowvectors Centered reaches back past the grid points");
+        const auto fixed = [&](double length) {
+            return run(
+                "f_flowvectors", src.view(),
+                [&](const core::effect& fx, core::param_values& v) {
+                    only(1.0)(fx, v);
+                    set(fx, v, "style", 0.0);
+                    set(fx, v, "length_mode", 1.0);
+                    set(fx, v, "fixed_length", length);
+                },
+                0.5, nullptr, moved);
+        };
+        check(alpha_sum(fixed(8.0 / 64.0), 0, 48) > alpha_sum(fixed(2.0 / 64.0), 0, 48) + 1.0,
+              "f_flowvectors Fixed Length sets how long the lines are");
+        const run_result added = run(
+            "f_flowvectors", src.view(),
+            [&](const core::effect& fx, core::param_values& v) {
+                only(1.0)(fx, v);
+                set(fx, v, "output", 2.0);
+            },
+            0.5, nullptr, moved);
+        check(added.sum_diff > 1.0 && std::ranges::all_of(std::views::iota(0, 64 * 48 * 4),
+                                                          [&](int i) {
+                                                              return i % 4 == 3 ||
+                                                                     added.out.view().data[i] >= src.view().data[i];
+                                                          }),
+              "f_flowvectors Add only brightens the clip");
+        const run_result heat = run(
+            "f_flowvectors", src.view(),
+            [&](const core::effect& fx, core::param_values& v) {
+                only(1.0)(fx, v);
+                set(fx, v, "style", 3.0);
+                set(fx, v, "color_mode", 4.0);
+            },
+            0.5, nullptr, moved);
+        check(std::ranges::all_of(std::span(heat.out.view().at(26, 24), 4), [](float c) { return c == 1.0f; }) &&
+                  heat.out.view().at(2, 2)[3] == 0.0f,
+              "f_flowvectors Heatmap glows white where the clip moves fastest and leaves still parts clear");
+    }
+
+    static void melts()
+    {
+        const core::effect& fx = *effects::catalog::find("f_melt");
+        const core::buffer src = card(64, 48);
+        const auto none = [](const core::effect&, core::param_values&) {};
+        // straight drips Amount 2 / 64 long, so every pixel comes from 2 above
+        const auto straight = [](double mode, double direction, double luma_weight = 0.0) {
+            return [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "mode", mode);
+                set(fx, v, "direction", direction);
+                set(fx, v, "amount", 2.0 / 64.0);
+                set(fx, v, "variation", 0.0);
+                set(fx, v, "luma_weight", luma_weight);
+            };
+        };
+        check(fx.frame_offsets == nullptr, "f_melt reads only the current frame");
+        for (const double mode : {0.0, 1.0, 2.0})
+        {
+            check(run("f_melt", src.view(),
+                      [=](const core::effect& fx, core::param_values& v) {
+                          set(fx, v, "mode", mode);
+                          set(fx, v, "amount", 0.0);
+                      }).max_diff == 0.0,
+                  std::format("f_melt mode {} at Amount 0 is identity", mode));
+        }
+        const run_result shifted = run("f_melt", src.view(), straight(0.0, 0.0));
+        const auto row_from = [&](const run_result& r, int dx, int dy) {
+            return std::ranges::all_of(std::views::iota(0, 64), [&](int x) {
+                return std::ranges::all_of(std::views::iota(0, 48), [&](int y) {
+                    const int sx = std::clamp(x + dx, 0, 63);
+                    const int sy = std::clamp(y + dy, 0, 47);
+                    return std::ranges::equal(std::span(r.out.view().at(x, y), 4), std::span(src.view().at(sx, sy), 4));
+                });
+            });
+        };
+        check(row_from(shifted, 0, -2), "f_melt Shift pulls each pixel from Amount above, stretching the top edge");
+        check(row_from(run("f_melt", src.view(), straight(0.0, 90.0)), 2, 0), "f_melt Direction 90 runs right to left");
+        const auto luma = [](const float* c) { return core::color::luma(c[0], c[1], c[2]); };
+        const auto compare = [&](double mode, auto&& keeps) {
+            const run_result r = run("f_melt", src.view(),
+                                     [=](const core::effect& fx, core::param_values& v) { set(fx, v, "mode", mode); });
+            return std::ranges::all_of(std::views::iota(0, 64 * 48), [&](int i) {
+                return keeps(luma(r.out.view().data + (i * 4)), luma(src.view().data + (i * 4)));
+            });
+        };
+        check(compare(1.0, std::greater_equal<>{}), "f_melt Brightest never darkens a pixel");
+        check(compare(2.0, std::less_equal<>{}), "f_melt Darkest never brightens a pixel");
+        check(run("f_melt", src.view(), none, 0.5).sum_diff != run("f_melt", src.view(), none, 0.9).sum_diff,
+              "f_melt drips flow over time");
+        const auto wobbled = [&](double amount, double wobble) {
+            return run("f_melt", src.view(), [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "mode", 0.0);
+                set(fx, v, "amount", amount);
+                set(fx, v, "wobble", wobble);
+            });
+        };
+        check(wobbled(0.0, 0.05).max_diff == 0.0, "f_melt Wobble leaves the clip alone at Amount 0");
+        check(wobbled(0.1, 0.05).sum_diff != wobbled(0.1, 0.0).sum_diff, "f_melt Wobble sways the drips");
+        // white over black at row 24: Luma Weight 1 holds the black still, -1 makes it run twice as far
+        core::buffer split = gray(src.view().bounds, 0.0f);
+        for (int y = 0; y < 24; ++y)
+        {
+            for (int x = 0; x < 64; ++x)
+            {
+                std::fill_n(split.view().at(x, y), 4, 1.0f);
+            }
+        }
+        check(run("f_melt", split.view(), straight(0.0, 0.0, 1.0)).out.view().at(10, 24)[0] == 0.0f &&
+                  run("f_melt", split.view(), straight(0.0, 0.0, -1.0)).out.view().at(10, 25)[0] == 1.0f,
+              "f_melt Luma Weight runs bright or dark pixels further");
+    }
+
+    static void bit_shifts()
+    {
+        const core::buffer src = card(64, 48);
+        const core::buffer quarter = gray(src.view().bounds, 0.25f);
+        const auto bits = [](double depth, double rotate, double xor_bits) {
+            return [=](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "bits", depth);
+                set(fx, v, "rotate", rotate);
+                set(fx, v, "xor_bits", xor_bits);
+            };
+        };
+        check(run("f_bitshift", src.view(), bits(8.0, 0.0, 0.0)).max_diff < 0.5 / 255.0 + 1e-6,
+              "f_bitshift without rotate or xor only rounds to Bits");
+        check(run("f_bitshift", src.view(), bits(16.0, 16.0, 0.0)).max_diff < 1e-5,
+              "f_bitshift rotating by all Bits changes nothing");
+        check(std::abs(run("f_bitshift", quarter.view(), bits(8.0, 0.0, 255.0)).out.view().at(5, 5)[0] -
+                       191.0f / 255.0f) < 1e-6f,
+              "f_bitshift Xor with every bit set inverts the value");
+        check(std::abs(run("f_bitshift", quarter.view(), bits(8.0, 1.0, 0.0)).out.view().at(5, 5)[0] -
+                       128.0f / 255.0f) < 1e-6f,
+              "f_bitshift Rotate 1 doubles a value below half");
+        check(run("f_bitshift", src.view(), [](const core::effect&, core::param_values&) {}).max_diff > 0.1,
+              "f_bitshift changes the image by default");
+        const auto pixel = [&](const core::buffer& img, auto&& setup) {
+            const run_result r = run("f_bitshift", img.view(), setup);
+            const float* d = r.out.view().at(5, 5);
+            return std::array<float, 3>{d[0], d[1], d[2]};
+        };
+        check(pixel(quarter,
+                    [&](const core::effect& fx, core::param_values& v) {
+                        bits(8.0, 0.0, 0.0)(fx, v);
+                        set(fx, v, "bit_mask", 0.0);
+                    }) == std::array<float, 3>{},
+              "f_bitshift Bit Mask 0 clears every bit");
+        // 64 rotated by 0, 1 and 2 within 8 bits: 64, 128 and 256 wrapping to 1
+        const std::array<float, 3> spread = pixel(quarter, [&](const core::effect& fx, core::param_values& v) {
+            bits(8.0, 0.0, 0.0)(fx, v);
+            set(fx, v, "channel_spread", 1.0);
+        });
+        constexpr std::array<float, 3> ROTATED{64.0f / 255.0f, 128.0f / 255.0f, 1.0f / 255.0f};
+        check(std::ranges::all_of(std::views::iota(0, 3),
+                                  [&](int c) { return std::abs(spread[c] - ROTATED[c]) < 1e-6f; }),
+              "f_bitshift Channel Spread rotates each channel one more bit");
+        const core::buffer bright = gray(src.view().bounds, 2.0f);
+        check(run("f_bitshift", bright.view(),
+                  [](const core::effect& fx, core::param_values& v) {
+                      set(fx, v, "amount", 0.0);
+                  }).max_diff == 0.0,
+              "f_bitshift Amount 0 passes values above 1 through");
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -1757,5 +2000,8 @@ int main()
     functional_fx_suite::tests::effects_test::slit_scans();
     functional_fx_suite::tests::effects_test::datamoshes();
     functional_fx_suite::tests::effects_test::screens();
+    functional_fx_suite::tests::effects_test::flow_vectors();
+    functional_fx_suite::tests::effects_test::melts();
+    functional_fx_suite::tests::effects_test::bit_shifts();
     return functional_fx_suite::tests::finish("");
 }

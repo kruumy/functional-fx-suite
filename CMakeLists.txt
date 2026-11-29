@@ -33,7 +33,8 @@ set(FFX_EFFECTS shake tint rays glow ultraglow glowaura glowdark glowrings glint
     distort distortblur distortchroma distortrgb warpchroma warpfisheye warppuddle zblur blurmocurves
     pseudocolor psykoblobs psykostripes ascii rollingbar zdefocus lensflare timewarprgb
     timedisplace motiondetect freezeframe jitterframes reverseedits lensdirt digitize
-    heatdistortion edgeextend motionwarp tiltshift datamosh slitscan crt dither)
+    heatdistortion edgeextend motionwarp tiltshift datamosh slitscan crt dither
+    flowvectors melt bitshift)
 
 add_library(${PROJECT_NAME} STATIC
     src/core/blur.cpp
@@ -52,6 +53,7 @@ add_library(${PROJECT_NAME} STATIC
     src/core/zdepth.cpp
     src/effects/ascii.cpp
     src/effects/badcolors.cpp
+    src/effects/bitshift.cpp
     src/effects/blurmocurves.cpp
     src/effects/catalog.cpp
     src/effects/crt.cpp
@@ -70,6 +72,7 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/edgerays.cpp
     src/effects/filmdamage.cpp
     src/effects/flicker.cpp
+    src/effects/flowvectors.cpp
     src/effects/freezeframe.cpp
     src/effects/glint.cpp
     src/effects/glow.cpp
@@ -84,6 +87,7 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/jpegdamage.cpp
     src/effects/lensdirt.cpp
     src/effects/lensflare.cpp
+    src/effects/melt.cpp
     src/effects/mosaic.cpp
     src/effects/motiondetect.cpp
     src/effects/motionwarp.cpp
@@ -200,6 +204,9 @@ if(FFX_BUILD_AE)
         ffx_add_ae_plugin(slitscan CATEGORY "Functional Time" WIDE_TIME)
         ffx_add_ae_plugin(crt CATEGORY "Functional Stylize")
         ffx_add_ae_plugin(dither CATEGORY "Functional Stylize")
+        ffx_add_ae_plugin(flowvectors CATEGORY "Functional Time" WIDE_TIME)
+        ffx_add_ae_plugin(melt CATEGORY "Functional Distort" TIME_VARYING)
+        ffx_add_ae_plugin(bitshift CATEGORY "Functional Stylize")
         if(FFX_BUILD_TESTS AND WIN32)
             ffx_add_host_test(ae "${FFX_AE_SDK_DIR}/Headers" "${FFX_AE_SDK_DIR}/Headers/SP")
             target_compile_definitions(ae_host_test PRIVATE _WINDOWS)

@@ -81,4 +81,10 @@ namespace functional_fx_suite::core::flow
         }
         return flow;
     }
+
+    buffer measure_since(const render_args& args, int delay, double smoothness)
+    {
+        const buffer before = delay != 0 ? args.frame_at(-delay) : buffer{};
+        return measure(args.src, before.view(), blur::amount_px(smoothness, args.geometry));
+    }
 } // namespace functional_fx_suite::core::flow

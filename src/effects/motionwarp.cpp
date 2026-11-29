@@ -1,5 +1,4 @@
 #include "effects/motionwarp.hpp"
-#include "core/blur.hpp"
 #include "core/flow.hpp"
 #include "core/mask.hpp"
 #include "core/retime.hpp"
@@ -61,10 +60,7 @@ namespace functional_fx_suite::effects::motionwarp
     static void render(const core::render_args& args)
     {
         const core::param_values& v = *args.params;
-        const int n = v.whole(p::delay_frames);
-        const core::buffer before = n != 0 ? args.frame_at(-n) : core::buffer{};
-        const core::buffer flow =
-            core::flow::measure(args.src, before.view(), core::blur::amount_px(v.scalar(p::smoothness), args.geometry));
+        const core::buffer flow = core::flow::measure_since(args, v.whole(p::delay_frames), v.scalar(p::smoothness));
         const core::image& fl = flow.view();
         const core::image& dst = args.dst;
         if (fl.data == nullptr)
