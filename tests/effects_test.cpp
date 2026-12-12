@@ -4,6 +4,7 @@
 #include "core/color.hpp"
 #include "core/fft.hpp"
 #include "core/flare.hpp"
+#include "core/noise.hpp"
 #include "core/param_values.hpp"
 #include "core/sample.hpp"
 #include "core/warp.hpp"
@@ -2040,6 +2041,22 @@ namespace functional_fx_suite::tests::effects_test
         };
         check(wispy(0.0, 0.5).sum_diff != wispy(1.0, 0.5).sum_diff, "f_fog Turbulence breaks up the fog");
         check(wispy(1.0, 0.5).sum_diff != wispy(1.0, 1.5).sum_diff, "f_fog drifts over time");
+
+        const auto none = [](const core::effect&, core::param_values&) {};
+        const double defaults = run("f_fog", src.view(), none).sum_diff;
+        check(std::abs(defaults) > 1.0, "f_fog changes the clip at the defaults");
+        check(defaults == run("f_fog", src.view(), none).sum_diff, "f_fog is repeatable");
+
+        // a fresh cache at Seed 0 (which matches the cache's starting seed) must still follow z like the uncached
+        // noise; a NaN "unset" marker let fast-math builds skip priming it, freezing the first octave in z
+        bool cached_matches = true;
+        core::noise::cached_fbm_3d fresh;
+        for (const double z : {0.25, 1.25, 2.75, 5.5, 3.1})
+        {
+            const double want = core::noise::fbm_3d(0, 0.3, 0.7, z, 4, 0.5);
+            cached_matches = cached_matches && std::abs(fresh.at(0, 0.3, 0.7, z, 4, 0.5) - want) < 1e-12;
+        }
+        check(cached_matches, "cached_fbm_3d matches fbm_3d at Seed 0 from a fresh cache");
     }
 } // namespace functional_fx_suite::tests::effects_test
 

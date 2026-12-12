@@ -545,6 +545,18 @@ namespace functional_fx_suite::hosts::ofx::plugin
         return kOfxStatOK;
     }
 
+    // tells the host an effect whose output changes over time with constant params and inputs (noise that evolves,
+    // drifting damage) not to reuse one rendered frame across a still source
+    static OfxStatus clip_preferences(OfxPropertySetHandle out_args)
+    {
+        if (!plugin_effect::get().time_varying)
+        {
+            return kOfxStatReplyDefault;
+        }
+        property_set(out_args).set(kOfxImageEffectFrameVarying, 1);
+        return kOfxStatOK;
+    }
+
     static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle in_args)
     {
         const core::effect& fx = plugin_effect::get();
@@ -651,6 +663,10 @@ namespace functional_fx_suite::hosts::ofx::plugin
             if (a == kOfxImageEffectActionGetFramesNeeded)
             {
                 return frames_needed(effect, in_args, out_args);
+            }
+            if (a == kOfxImageEffectActionGetClipPreferences)
+            {
+                return clip_preferences(out_args);
             }
             if (a == kOfxImageEffectActionRender)
             {
