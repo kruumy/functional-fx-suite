@@ -586,6 +586,59 @@ namespace functional_fx_suite::tests::effects_test
                   run("f_digitaldamage", src.view(), none, 1.25).sum_diff,
               "f_digitaldamage is repeatable");
 
+        // Brights Noise alone over a white frame, in every row
+        {
+            const core::buffer white = solid(src.view().bounds, 1.0f);
+            const auto brights = [&](double saturation, bool invert) {
+                return run("f_digitaldamage", white.view(),
+                           [saturation, invert](const core::effect& fx, core::param_values& v) {
+                               for (const char* stage : {"shift", "pixelate", "block_noise", "invert"})
+                               {
+                                   set(fx, v, stage, 0.0);
+                               }
+                               set(fx, v, "brights_always", 1.0);
+                               set(fx, v, "brights_band_threshold", -1.0);
+                               set(fx, v, "brights_saturation", saturation);
+                               set(fx, v, "brights_invert", invert ? 1.0 : 0.0);
+                           });
+            };
+            const auto gray = [](const run_result& r) {
+                const core::image o = r.out.view();
+                for (int y = o.bounds.y0; y < o.bounds.y1; ++y)
+                {
+                    for (int x = o.bounds.x0; x < o.bounds.x1; ++x)
+                    {
+                        const float* p = o.at(x, y);
+                        if (p[0] != p[1] || p[1] != p[2])
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            };
+            const run_result rainbow = brights(1.0, false);
+            const run_result mono = brights(0.0, false);
+            const run_result inverted = brights(0.0, true);
+            check(rainbow.max_diff > 0.1 && !gray(rainbow), "f_digitaldamage Brights Noise is colored by default");
+            check(mono.max_diff > 0.1 && gray(mono), "f_digitaldamage Brights Saturation 0 is gray");
+            double invert_error = 0.0;
+            const core::image m = mono.out.view();
+            const core::image i = inverted.out.view();
+            for (int y = m.bounds.y0; y < m.bounds.y1; ++y)
+            {
+                for (int x = m.bounds.x0; x < m.bounds.x1; ++x)
+                {
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        invert_error = std::max(invert_error, std::abs(1.0 - m.at(x, y)[c] - i.at(x, y)[c]));
+                    }
+                    invert_error = std::max(invert_error, static_cast<double>(std::abs(m.at(x, y)[3] - i.at(x, y)[3])));
+                }
+            }
+            check(invert_error < 1e-6, "f_digitaldamage Brights Invert inverts the noise color only");
+        }
+
         // no reception and flat scan lines leave only the dissolve(darks, lights, 0.5) identity
         for (int style = 0; style < 2; ++style)
         {
