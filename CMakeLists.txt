@@ -34,7 +34,7 @@ set(FFX_EFFECTS shake tint rays glow ultraglow glowaura glowdark glowrings glint
     pseudocolor psykoblobs psykostripes ascii rollingbar zdefocus lensflare timewarprgb
     timedisplace motiondetect freezeframe jitterframes reverseedits lensdirt digitize
     heatdistortion edgeextend motionwarp tiltshift datamosh slitscan crt dither
-    flowvectors melt bitshift)
+    flowvectors melt bitshift fog)
 
 add_library(${PROJECT_NAME} STATIC
     src/core/blur.cpp
@@ -73,6 +73,7 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/filmdamage.cpp
     src/effects/flicker.cpp
     src/effects/flowvectors.cpp
+    src/effects/fog.cpp
     src/effects/freezeframe.cpp
     src/effects/glint.cpp
     src/effects/glow.cpp
@@ -207,6 +208,7 @@ if(FFX_BUILD_AE)
         ffx_add_ae_plugin(flowvectors CATEGORY "Functional Time" WIDE_TIME)
         ffx_add_ae_plugin(melt CATEGORY "Functional Distort" TIME_VARYING)
         ffx_add_ae_plugin(bitshift CATEGORY "Functional Stylize")
+        ffx_add_ae_plugin(fog CATEGORY "Functional Lighting" TIME_VARYING)
         if(FFX_BUILD_TESTS AND WIN32)
             ffx_add_host_test(ae "${FFX_AE_SDK_DIR}/Headers" "${FFX_AE_SDK_DIR}/Headers/SP")
             target_compile_definitions(ae_host_test PRIVATE _WINDOWS)

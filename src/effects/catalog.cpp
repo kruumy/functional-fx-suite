@@ -20,6 +20,7 @@
 #include "effects/filmdamage.hpp"
 #include "effects/flicker.hpp"
 #include "effects/flowvectors.hpp"
+#include "effects/fog.hpp"
 #include "effects/freezeframe.hpp"
 #include "effects/glint.hpp"
 #include "effects/glow.hpp"
@@ -68,7 +69,7 @@ namespace functional_fx_suite::effects::catalog
 {
     std::span<const core::effect* const> all()
     {
-        static const std::array<const core::effect*, 62> EFFECTS{
+        static const std::array<const core::effect*, 63> EFFECTS{
             &shake::get(),         &tint::get(),          &rays::get(),         &glow::get(),
             &ultraglow::get(),     &glowaura::get(),      &glowdark::get(),     &glowrings::get(),
             &glint::get(),         &hotspots::get(),      &edgerays::get(),     &vignette::get(),
@@ -84,7 +85,7 @@ namespace functional_fx_suite::effects::catalog
             &reverseedits::get(),  &lensdirt::get(),      &digitize::get(),     &heatdistortion::get(),
             &edgeextend::get(),    &motionwarp::get(),    &tiltshift::get(),    &datamosh::get(),
             &slitscan::get(),      &crt::get(),           &dither::get(),       &flowvectors::get(),
-            &melt::get(),          &bitshift::get()};
+            &melt::get(),          &bitshift::get(),      &fog::get()};
         return EFFECTS;
     }
 

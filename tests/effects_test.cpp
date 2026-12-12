@@ -1972,6 +1972,75 @@ namespace functional_fx_suite::tests::effects_test
                   }).max_diff == 0.0,
               "f_bitshift Amount 0 passes values above 1 through");
     }
+
+    static void fogs()
+    {
+        const core::buffer src = card(64, 48);
+        // depth runs from near at the left to far at the right
+        core::buffer ramp(src.view().bounds, 4);
+        for (int y = 0; y < 48; ++y)
+        {
+            for (int x = 0; x < 64; ++x)
+            {
+                float* d = ramp.view().at(x, y);
+                std::fill_n(d, 3, static_cast<float>(x) / 63.0f);
+                d[3] = 1.0f;
+            }
+        }
+        const core::effect& fx = *effects::catalog::find("f_fog");
+        const auto fogged = [&](auto&& setup) {
+            core::param_values values(fx.params);
+            set(fx, values, "z_buffer_type", 0.0);
+            set(fx, values, "turbulence", 0.0);
+            setup(values);
+            core::buffer out(src.view().bounds, 4);
+            core::render_args args;
+            args.src = src.view();
+            args.dst = out.view();
+            args.background = &ramp.view();
+            args.params = &values;
+            args.geometry = core::frame{32, 24, 64};
+            args.time = 0.5;
+            fx.render(args);
+            return out;
+        };
+        const core::buffer linear = fogged([&](core::param_values& v) {
+            set(fx, v, "falloff", 0.0);
+            set(fx, v, "density", 1.0);
+            set(fx, v, "fog_color", 1.0);
+        });
+        const auto expect = [&](int x, float t) {
+            const float* s = src.view().at(x, 10);
+            const float* o = linear.view().at(x, 10);
+            return std::ranges::all_of(std::views::iota(0, 3),
+                                       [&](int c) { return std::abs(o[c] - (s[c] + ((1.0f - s[c]) * t))) < 1e-5f; });
+        };
+        check(expect(0, 0.0f) && expect(21, 21.0f / 63.0f) && expect(63, 1.0f),
+              "f_fog Linear fades to the fog color from Fog Start to Fog End");
+        const core::buffer matte = fogged([&](core::param_values& v) { set(fx, v, "show", 2.0); });
+        check(std::ranges::all_of(std::views::iota(1, 64),
+                                  [&](int x) { return matte.view().at(x, 10)[0] > matte.view().at(x - 1, 10)[0]; }),
+              "f_fog Exponential thickens with depth");
+        const core::buffer clear = fogged([&](core::param_values& v) { set(fx, v, "opacity", 0.0); });
+        check(std::equal(clear.view().data, clear.view().data + (64 * 48 * 4), src.view().data),
+              "f_fog Opacity 0 leaves the clip alone");
+        const core::buffer depth = fogged([&](core::param_values& v) { set(fx, v, "show", 1.0); });
+        check(std::abs(depth.view().at(21, 10)[0] - (21.0f / 63.0f)) < 1e-6f && depth.view().at(21, 10)[3] == 1.0f,
+              "f_fog Show Depth shows the depth map");
+
+        // no depth map reads as far everywhere, so only the noise changes the fog
+        const auto wispy = [](double turbulence, double time) {
+            return run(
+                "f_fog", card(64, 48).view(),
+                [=](const core::effect& f, core::param_values& v) {
+                    set(f, v, "turbulence", turbulence);
+                    set(f, v, "density", 1.0);
+                },
+                time);
+        };
+        check(wispy(0.0, 0.5).sum_diff != wispy(1.0, 0.5).sum_diff, "f_fog Turbulence breaks up the fog");
+        check(wispy(1.0, 0.5).sum_diff != wispy(1.0, 1.5).sum_diff, "f_fog drifts over time");
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -2003,5 +2072,6 @@ int main()
     functional_fx_suite::tests::effects_test::flow_vectors();
     functional_fx_suite::tests::effects_test::melts();
     functional_fx_suite::tests::effects_test::bit_shifts();
+    functional_fx_suite::tests::effects_test::fogs();
     return functional_fx_suite::tests::finish("");
 }
