@@ -3,19 +3,23 @@
 #include "core/buffer.hpp"
 #include "core/color.hpp"
 #include "core/fft.hpp"
+#include "core/finite.hpp"
 #include "core/flare.hpp"
 #include "core/noise.hpp"
 #include "core/param_values.hpp"
+#include "core/retime.hpp"
 #include "core/sample.hpp"
 #include "core/warp.hpp"
 #include "effects/catalog.hpp"
 #include "test_support.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <format>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <ranges>
@@ -2161,9 +2165,40 @@ namespace functional_fx_suite::tests::effects_test
             set(fx, v, "z_wave_amp", 0.2);
             set(fx, v, "tilt_wave_amp", 10.0);
         });
-        check(std::all_of(busy.view().data, busy.view().data + (W * H * 4), [](float c) { return std::isfinite(c); }) &&
+        check(std::all_of(busy.view().data, busy.view().data + (W * H * 4), [](float c) { return core::finite(c); }) &&
                   !same(busy, parallax, 0, W),
               "f_shake depth with per-channel paths, motion blur, zoom and tilt renders");
+    }
+
+    // NaN and infinities built from their bits, so fast-math builds of the test can't fold them away either
+    static void non_finite_shifts()
+    {
+        const double nan = std::bit_cast<double>(0x7ff8000000000000ULL);
+        const double inf = std::bit_cast<double>(0x7ff0000000000000ULL);
+        const float nan_f = std::bit_cast<float>(0x7fc00000U);
+        const float inf_f = std::bit_cast<float>(0x7f800000U);
+        check(core::finite(0.0) && core::finite(-1e300) && core::finite(std::numeric_limits<double>::max()) &&
+                  !core::finite(nan) && !core::finite(inf) && !core::finite(-inf),
+              "core::finite tells finite doubles from NaN and infinities");
+        check(core::finite(1.5f) && core::finite(std::numeric_limits<float>::lowest()) && !core::finite(nan_f) &&
+                  !core::finite(inf_f) && !core::finite(-inf_f),
+              "core::finite tells finite floats from NaN and infinities");
+
+        // pixels 0-2 ask for NaN, +inf and -inf frames from now and fall back to span.lo; pixel 3 stays on now
+        constexpr int W = 4;
+        const core::buffer src = solid(core::rect{0, 0, W, 1}, 0.5f);
+        const core::buffer past = solid(core::rect{0, 0, W, 1}, 0.25f);
+        core::buffer out(src.view().bounds, 4);
+        core::render_args args;
+        args.src = src.view();
+        args.dst = out.view();
+        args.frame_at = [&](int offset) { return offset == -2 ? core::buffer::copy_of(past.view()) : core::buffer{}; };
+        const std::array<double, W> asked{nan, inf, -inf, 0.4};
+        core::retime::render_shifts(args, core::retime::span{.lo = -2, .hi = 1},
+                                    [&](int x, int) { return asked[static_cast<std::size_t>(x)]; });
+        const auto red = [&](int x) { return out.view().at(x, 0)[0]; };
+        check(red(0) == 0.25f && red(1) == 0.25f && red(2) == 0.25f && red(3) == 0.5f,
+              "retime shifts that are NaN or infinite read span.lo, also in fast-math builds");
     }
 } // namespace functional_fx_suite::tests::effects_test
 
@@ -2190,6 +2225,7 @@ int main()
     functional_fx_suite::tests::effects_test::motion_detects();
     functional_fx_suite::tests::effects_test::motion_warps();
     functional_fx_suite::tests::effects_test::retimes();
+    functional_fx_suite::tests::effects_test::non_finite_shifts();
     functional_fx_suite::tests::effects_test::slit_scans();
     functional_fx_suite::tests::effects_test::datamoshes();
     functional_fx_suite::tests::effects_test::screens();
