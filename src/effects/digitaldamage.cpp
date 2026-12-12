@@ -31,6 +31,9 @@ namespace functional_fx_suite::effects::digitaldamage
         brights_band_freq,
         brights_blink_freq,
         brights_always,
+        brights_saturation,
+        brights_invert,
+        brights_contrast,
         brights_noise_details_end,
         pixelate,
         pixelate_details,
@@ -92,6 +95,12 @@ namespace functional_fx_suite::effects::digitaldamage
         param::scalar(16, "brights_band_freq", "Brights Band Freq").value(6).range(0.1, UNBOUNDED).slider(0.1, 20),
         param::scalar(17, "brights_blink_freq", "Brights Blink Freq").value(10).range(0.1, UNBOUNDED).slider(0.1, 20),
         param::scalar(18, "brights_always", "Brights Always").value(0.23).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(51, "brights_saturation", "Brights Saturation")
+            .value(1)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 2),
+        param::toggle(52, "brights_invert", "Brights Invert"),
+        param::scalar(53, "brights_contrast", "Brights Contrast").value(0).range(-UNBOUNDED, 1).slider(0, 1),
         param::group_end(19, "brights_noise_details_end"),
         param::toggle(20, "pixelate", "Pixelate").value(1),
         param::group(21, "pixelate_details", "Pixelate Details"),
@@ -272,6 +281,9 @@ namespace functional_fx_suite::effects::digitaldamage
         const double band_freq = v.scalar(p::brights_band_freq);
         const double band_threshold = 1.0 + (v.scalar(p::brights_band_threshold) - 1.0) * intensity;
         const std::uint32_t band_seed = core::noise::seed_bits(time_seed);
+        const auto brights_saturation = v.scalar_f(p::brights_saturation);
+        const bool brights_invert = v.toggle(p::brights_invert);
+        const auto brights_contrast = v.scalar_f(p::brights_contrast);
         core::buffer stage(src.bounds, 4);
         const core::image& st = stage.view();
         core::parallel::for_range(src.bounds.y0, src.bounds.y1, [&](int y_begin, int y_end) {
@@ -301,7 +313,35 @@ namespace functional_fx_suite::effects::digitaldamage
                     if (band && core::color::luma(s[0], s[1], s[2]) > brights_threshold)
                     {
                         const noise_blocks n = noise_blocks_at(xx, yy);
-                        std::ranges::transform(n.color, d, [](double c) { return static_cast<float>(c); });
+                        core::color::rgb noise{};
+                        std::ranges::transform(n.color, noise.begin(), [](double c) { return static_cast<float>(c); });
+                        // Saturation 1 skips the lerp so the default stays bit-exact; past 0..1 it extrapolates,
+                        // so the noise is kept from going negative
+                        if (brights_saturation != 1.0f)
+                        {
+                            noise = core::color::sat_scale(noise, brights_saturation);
+                            std::ranges::transform(noise, noise.begin(), [](float c) { return std::max(c, 0.0f); });
+                        }
+                        // Contrast pushes each channel away from half the alpha into 0..alpha, so the result stays
+                        // premultiplied; at 1 it is a hard step to 0 or alpha
+                        if (brights_contrast != 0.0f)
+                        {
+                            const float a = d[3];
+                            const float pivot = 0.5f * a;
+                            std::ranges::transform(noise, noise.begin(), [brights_contrast, a, pivot](float c) {
+                                return brights_contrast >= 1.0f
+                                           ? (c >= pivot ? a : 0.0f)
+                                           : std::clamp(pivot + (c - pivot) / (1.0f - brights_contrast), 0.0f, a);
+                            });
+                        }
+                        // inverted against the pixel's alpha so the result stays premultiplied
+                        if (brights_invert)
+                        {
+                            const float a = d[3];
+                            std::ranges::transform(noise, noise.begin(),
+                                                   [a](float c) { return std::max(a - c, 0.0f); });
+                        }
+                        std::ranges::copy(noise, d);
                     }
                 }
             }
