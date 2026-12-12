@@ -39,17 +39,12 @@ jobs:
           - name: Windows (clang-cl)
             os: windows-2022
             ofx_arch: Win64
-            tests: 'ON'
           - name: Linux (gcc)
             os: ubuntu-24.04
             ofx_arch: Linux-x86-64
-            tests: 'ON'
           - name: macOS (universal)
             os: macos-15
             ofx_arch: MacOS
-            # fxrender and effects_test use floating-point std::from_chars/std::format, which Apple's
-            # libc++ lacks for the macOS 12 deployment target; build the plugins only until that's fixed
-            tests: 'OFF'
     steps:
       - uses: actions/checkout@v6
 
@@ -73,14 +68,12 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             extra+=(-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl)
           fi
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFFX_BUILD_AE=OFF \
-            -DFFX_BUILD_TESTS=${{ matrix.tests }} "${extra[@]}"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFFX_BUILD_AE=OFF "${extra[@]}"
 
       - name: Build
         run: cmake --build build
 
       - name: Test
-        if: matrix.tests == 'ON'
         run: ctest --test-dir build --output-on-failure
 
       - name: Upload OFX bundles

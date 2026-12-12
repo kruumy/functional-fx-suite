@@ -3,8 +3,10 @@
 #include "effects/catalog.hpp"
 #include <algorithm>
 #include <array>
-#include <charconv>
+#include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -60,9 +62,14 @@ Vectors take comma-separated values (center=0.1,0.2); choices take their index.
 
     static double parse_number(std::string_view s)
     {
-        double v = 0.0;
-        const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-        if (ec != std::errc{} || end != s.data() + s.size())
+        // strtod rather than std::from_chars: Apple's libc++ has no floating-point from_chars
+        const std::string str(s);
+        char* end = nullptr;
+        errno = 0;
+        const double v = str.empty() || std::isspace(static_cast<unsigned char>(str.front())) || str.front() == '+'
+                             ? 0.0
+                             : std::strtod(str.c_str(), &end);
+        if (end == nullptr || end != str.c_str() + str.size() || errno == ERANGE)
         {
             throw std::invalid_argument(std::format("not a number: '{}'", s));
         }
