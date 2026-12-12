@@ -17,46 +17,126 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
         },
         {
-            "name": "debug",
-            "displayName": "Debug",
+            "name": "linux",
+            "hidden": true,
+            "description": "system compiler (gcc in CI) + Ninja; OFX plugins only, After Effects has no Linux version",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+        },
+        {
+            "name": "macos",
+            "hidden": true,
+            "description": "Apple clang + Ninja; universal arm64/x86_64 for macOS 12+ (defaults in CMakeLists.txt)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+        },
+        {
+            "name": "windows-debug",
+            "displayName": "Windows Debug",
             "inherits": "windows",
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
         },
         {
-            "name": "release",
-            "displayName": "Release",
+            "name": "windows-release",
+            "displayName": "Windows Release",
             "inherits": "windows",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "linux-debug",
+            "displayName": "Linux Debug",
+            "inherits": "linux",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Linux Release",
+            "inherits": "linux",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS Debug",
+            "inherits": "macos",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "macos-release",
+            "displayName": "macOS Release",
+            "inherits": "macos",
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
         }
     ],
     "buildPresets": [
-        { "name": "debug", "configurePreset": "debug" },
-        { "name": "release", "configurePreset": "release" }
+        { "name": "windows-debug", "configurePreset": "windows-debug" },
+        { "name": "windows-release", "configurePreset": "windows-release" },
+        { "name": "linux-debug", "configurePreset": "linux-debug" },
+        { "name": "linux-release", "configurePreset": "linux-release" },
+        { "name": "macos-debug", "configurePreset": "macos-debug" },
+        { "name": "macos-release", "configurePreset": "macos-release" }
     ],
     "testPresets": [
         {
-            "name": "windows",
+            "name": "default",
             "hidden": true,
             "output": { "outputOnFailure": true }
         },
-        { "name": "debug", "inherits": "windows", "configurePreset": "debug" },
-        { "name": "release", "inherits": "windows", "configurePreset": "release" }
+        { "name": "windows-debug", "inherits": "default", "configurePreset": "windows-debug" },
+        { "name": "windows-release", "inherits": "default", "configurePreset": "windows-release" },
+        { "name": "linux-debug", "inherits": "default", "configurePreset": "linux-debug" },
+        { "name": "linux-release", "inherits": "default", "configurePreset": "linux-release" },
+        { "name": "macos-debug", "inherits": "default", "configurePreset": "macos-debug" },
+        { "name": "macos-release", "inherits": "default", "configurePreset": "macos-release" }
     ],
     "workflowPresets": [
         {
-            "name": "debug",
+            "name": "windows-debug",
             "steps": [
-                { "type": "configure", "name": "debug" },
-                { "type": "build", "name": "debug" },
-                { "type": "test", "name": "debug" }
+                { "type": "configure", "name": "windows-debug" },
+                { "type": "build", "name": "windows-debug" },
+                { "type": "test", "name": "windows-debug" }
             ]
         },
         {
-            "name": "release",
+            "name": "windows-release",
             "steps": [
-                { "type": "configure", "name": "release" },
-                { "type": "build", "name": "release" },
-                { "type": "test", "name": "release" }
+                { "type": "configure", "name": "windows-release" },
+                { "type": "build", "name": "windows-release" },
+                { "type": "test", "name": "windows-release" }
+            ]
+        },
+        {
+            "name": "linux-debug",
+            "steps": [
+                { "type": "configure", "name": "linux-debug" },
+                { "type": "build", "name": "linux-debug" },
+                { "type": "test", "name": "linux-debug" }
+            ]
+        },
+        {
+            "name": "linux-release",
+            "steps": [
+                { "type": "configure", "name": "linux-release" },
+                { "type": "build", "name": "linux-release" },
+                { "type": "test", "name": "linux-release" }
+            ]
+        },
+        {
+            "name": "macos-debug",
+            "steps": [
+                { "type": "configure", "name": "macos-debug" },
+                { "type": "build", "name": "macos-debug" },
+                { "type": "test", "name": "macos-debug" }
+            ]
+        },
+        {
+            "name": "macos-release",
+            "steps": [
+                { "type": "configure", "name": "macos-release" },
+                { "type": "build", "name": "macos-release" },
+                { "type": "test", "name": "macos-release" }
             ]
         }
     ]

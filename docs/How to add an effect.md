@@ -2,7 +2,7 @@
 
 An effect is one `.hpp/.cpp` pair in `src/effects/`. The AE and OFX adapters build their UI and render calls from
 its param table, and CMake builds one binary per host from it. Use `src/effects/tint.cpp` as the template.
-Build and test with `cmake --workflow --preset release`.
+Build and test with `cmake --workflow --preset <os>-release`, where `<os>` is `windows`, `linux` or `macos`.
 
 ## Rules
 
@@ -146,10 +146,11 @@ All four are required; the category and time flag must match the descriptor.
 1. In `tests/effects_test.cpp`, add checks in the matching group function (`identities`, `stylize`, `warps`, ...)
    with `run("f_<name>", src.view(), setup)`: an identity case (e.g. amount 0 equals the source), a visible change at
    the defaults, determinism (same output twice) and anything specific to the effect.
-2. `cmake --workflow --preset release`. `effects_test` checks the param table (unique ids and names, defaults in
-   range); `ae_host_test` and `ofx_host_test` check the built plugins against the core render.
+2. `cmake --workflow --preset <os>-release`. `effects_test` checks the param table (unique ids and names, defaults in
+   range); on Windows, `ae_host_test` and `ofx_host_test` also check the built plugins against the core render.
 3. Look at it: `build/fxrender f_<name> amount=0.5 --out out.ppm`.
-4. Before release, run an ASan + UBSan build if you have one set up (a local `CMakeUserPresets.json` preset).
+4. Before release, run an ASan + UBSan build if you have one set up (a local `CMakeUserPresets.json` preset that
+   inherits from one of the `<os>-debug` presets).
 
 ## Changing an existing effect
 
