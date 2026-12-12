@@ -2239,9 +2239,9 @@ namespace functional_fx_suite::tests::effects_test
         const auto clean = [](const core::effect& fx, core::param_values& v) {
             set(fx, v, "tape_grade", 0.0);
             for (const std::string_view name :
-                 {"luma_softness", "sharpen", "chroma_softness", "chroma_shift_x", "chroma_wobble", "luma_noise",
-                  "chroma_noise", "color_phase_noise", "dropouts", "tracking", "wobble", "line_jitter", "head_switch",
-                  "head_switch_noise", "crease", "scanlines", "field_offset"})
+                 {"luma_softness", "sharpen", "chroma_softness", "chroma_shift_x", "chroma_shift_y", "chroma_wobble",
+                  "luma_noise", "chroma_noise", "color_phase_noise", "dropouts", "tracking", "wobble", "line_jitter",
+                  "head_switch", "head_switch_noise", "crease", "scanlines", "field_offset"})
             {
                 set(fx, v, name, 0.0);
             }

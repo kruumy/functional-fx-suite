@@ -112,17 +112,17 @@ namespace functional_fx_suite::effects::vhs
     static constexpr std::array<param, static_cast<std::size_t>(p::count)> PARAMS{
         param::choice(1, "tape_grade", "Tape Grade", "Neutral|Home Tape|Worn Tape|Pro Tape").value(1),
         param::group(2, "picture_group", "Picture"),
-        param::scalar(3, "luma_softness", "Luma Softness").value(0.008).range(0, UNBOUNDED).slider(0, 0.05).digits(4),
-        param::scalar(4, "sharpen", "Sharpen").value(0.6).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
+        param::scalar(3, "luma_softness", "Luma Softness").value(0.012).range(0, UNBOUNDED).slider(0, 0.05).digits(4),
+        param::scalar(4, "sharpen", "Sharpen").value(0.3).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(5, "sharpen_width", "Sharpen Width").value(0.01).range(0, UNBOUNDED).slider(0, 0.05).digits(4),
-        param::scalar(6, "chroma_softness", "Chroma Softness").value(0.05).range(0, UNBOUNDED).slider(0, 0.3),
+        param::scalar(6, "chroma_softness", "Chroma Softness").value(0.12).range(0, UNBOUNDED).slider(0, 0.3),
         param::scalar(7, "chroma_shift_x", "Chroma Shift X")
-            .value(0.003)
+            .value(0.009)
             .range(-UNBOUNDED, UNBOUNDED)
             .slider(-0.02, 0.02)
             .digits(4),
         param::scalar(8, "chroma_shift_y", "Chroma Shift Y")
-            .value(0)
+            .value(-0.002)
             .range(-UNBOUNDED, UNBOUNDED)
             .slider(-0.02, 0.02)
             .digits(4),
@@ -132,19 +132,19 @@ namespace functional_fx_suite::effects::vhs
         param::scalar(12, "hue_shift", "Hue Shift").value(0).range(-0.5, 0.5),
         param::group_end(13, "picture_group_end"),
         param::group(14, "noise_group", "Noise"),
-        param::scalar(15, "luma_noise", "Luma Noise").value(0.05).range(0, UNBOUNDED).slider(0, 0.5),
-        param::scalar(16, "chroma_noise", "Chroma Noise").value(0.08).range(0, UNBOUNDED).slider(0, 0.5),
+        param::scalar(15, "luma_noise", "Luma Noise").value(0.015).range(0, UNBOUNDED).slider(0, 0.5),
+        param::scalar(16, "chroma_noise", "Chroma Noise").value(0.02).range(0, UNBOUNDED).slider(0, 0.5),
         param::scalar(17, "noise_size", "Noise Size")
             .value(0.004)
             .range(0.0001, UNBOUNDED)
             .slider(0.001, 0.03)
             .digits(4),
         param::scalar(18, "color_phase_noise", "Color Phase Noise").value(0.02).range(0, UNBOUNDED).slider(0, 0.2),
-        param::scalar(19, "dropouts", "Dropouts").value(0.002).range(0, 1).slider(0, 0.05).digits(4),
+        param::scalar(19, "dropouts", "Dropouts").value(0.0005).range(0, 1).slider(0, 0.05).digits(4),
         param::scalar(20, "dropout_length", "Dropout Length").value(0.04).range(0, UNBOUNDED).slider(0, 0.3),
         param::group_end(21, "noise_group_end"),
         param::group(22, "transport_group", "Tracking"),
-        param::scalar(23, "tracking", "Tracking Error").value(0.3).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(23, "tracking", "Tracking Error").value(0).range(0, UNBOUNDED).slider(0, 1),
         param::scalar(24, "tracking_height", "Tracking Height").value(0.06).range(0, UNBOUNDED).slider(0, 0.3),
         param::scalar(25, "tracking_speed", "Tracking Speed").value(0.15).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
         param::scalar(26, "wobble", "Wobble").value(0.002).range(0, UNBOUNDED).slider(0, 0.02).digits(4),
@@ -172,7 +172,7 @@ namespace functional_fx_suite::effects::vhs
         param::group_end(40, "crease_group_end"),
         param::group(41, "lines_group", "Lines"),
         param::scalar(42, "lines", "Lines").value(480).range(1, UNBOUNDED).slider(120, 1080).digits(0),
-        param::scalar(43, "scanlines", "Scanlines").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(43, "scanlines", "Scanlines").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(44, "field_offset", "Field Offset").value(0.0006).range(0, UNBOUNDED).slider(0, 0.005).digits(4),
         param::group_end(45, "lines_group_end"),
         param::group(46, "osd_group", "On-Screen Display"),
@@ -223,13 +223,17 @@ namespace functional_fx_suite::effects::vhs
         return {static_cast<float>(r), static_cast<float>(g), static_cast<float>(b)};
     }
 
-    // the tape grades: a lift, a soft knee on the highlights, a saturation scale and a hue turn
+    // the tape grades: a lift, a gain, a soft knee on the highlights, a saturation scale, a hue turn and a color
+    // cast added to U and V
     struct grade_spec
     {
         double lift = 0;
+        double gain = 1;
         double knee = 1; // 1 is off
         double saturation = 1;
         double hue = 0;
+        double u_cast = 0;
+        double v_cast = 0;
     };
 
     static grade_spec grade_of(int choice)
@@ -237,11 +241,11 @@ namespace functional_fx_suite::effects::vhs
         switch (static_cast<grade>(choice))
         {
         case grade::home:
-            return {.lift = 0.03, .knee = 0.8, .saturation = 0.85, .hue = -0.01};
+            return {.lift = 0.13, .gain = 0.62, .knee = 0.75, .saturation = 0.62, .u_cast = 0.012, .v_cast = -0.006};
         case grade::worn:
-            return {.lift = 0.07, .knee = 0.7, .saturation = 0.65, .hue = 0.035};
+            return {.lift = 0.13, .gain = 0.65, .knee = 0.65, .saturation = 0.45, .hue = 0.035, .u_cast = -0.01};
         case grade::pro:
-            return {.lift = 0.01, .knee = 0.92, .saturation = 0.95, .hue = 0.0};
+            return {.lift = 0.04, .gain = 0.9, .knee = 0.85, .saturation = 0.85};
         case grade::neutral:
             break;
         }
@@ -702,12 +706,14 @@ namespace functional_fx_suite::effects::vhs
             });
         }
         const double chroma_soft = core::blur::amount_px(v.scalar(p::chroma_softness), f);
-        constexpr double CHROMA_VERTICAL = 0.25;
+        constexpr double CHROMA_VERTICAL = 0.5;
         core::blur::gaussian(chroma.view(), chroma_soft, chroma_soft * CHROMA_VERTICAL);
 
         const grade_spec g = grade_of(v.choice(p::tape_grade));
         const double lift = g.lift + v.scalar(p::black_level);
         const auto saturation = static_cast<float>(g.saturation * v.scalar(p::saturation));
+        const auto u_cast = static_cast<float>(g.u_cast);
+        const auto v_cast = static_cast<float>(g.v_cast);
         const double shift_x = f.to_px(v.scalar(p::chroma_shift_x));
         const double shift_y = f.to_px(v.scalar(p::chroma_shift_y));
 
@@ -743,10 +749,10 @@ namespace functional_fx_suite::effects::vhs
                   cs[2] > EPSILON ? cs[1] / cs[2] : 0.0f};
 
             c.y = roll_off(c.y, g.knee);
-            c.y = static_cast<float>(lift + (1.0 - lift) * c.y);
+            c.y = static_cast<float>(lift + (1.0 - lift) * g.gain * c.y);
             const float u = saturation * (c.u * r.phase_cos - c.v * r.phase_sin);
-            c.v = saturation * (c.u * r.phase_sin + c.v * r.phase_cos);
-            c.u = u;
+            c.v = saturation * (c.u * r.phase_sin + c.v * r.phase_cos) + v_cast;
+            c.u = u + u_cast;
 
             const double nx = f.to_nx(x + 0.5);
             const auto line = static_cast<double>(r.line);
