@@ -2057,6 +2057,114 @@ namespace functional_fx_suite::tests::effects_test
         }
         check(cached_matches, "cached_fbm_3d matches fbm_3d at Seed 0 from a fresh cache");
     }
+
+    static void shake_depths()
+    {
+        // near red on the left, far blue with green stripes on the right, split at x = 32
+        constexpr int W = 64;
+        constexpr int H = 48;
+        core::buffer src(core::rect{0, 0, W, H}, 4);
+        core::buffer depth(core::rect{0, 0, W, H}, 4);
+        for (int y = 0; y < H; ++y)
+        {
+            for (int x = 0; x < W; ++x)
+            {
+                const bool near = x < 32;
+                float* s = src.view().at(x, y);
+                s[0] = near ? 1.0f : 0.0f;
+                s[1] = !near && (x / 4) % 2 == 0 ? 0.5f : 0.0f;
+                s[2] = near ? 0.0f : 1.0f;
+                s[3] = 1.0f;
+                float* d = depth.view().at(x, y);
+                std::fill_n(d, 3, near ? 0.0f : 1.0f);
+                d[3] = 1.0f;
+            }
+        }
+        const core::effect& fx = *effects::catalog::find("f_shake");
+        // a pure sideways wave: the near surface reads its source about 4.4 px to the right
+        const auto shaken = [&](const core::image* z, auto&& setup) {
+            core::param_values values(fx.params);
+            set(fx, values, "x_rand_amp", 0.0);
+            set(fx, values, "y_rand_amp", 0.0);
+            set(fx, values, "x_wave_amp", 0.1);
+            set(fx, values, "z_buffer_type", 0.0);
+            setup(values);
+            core::buffer out(src.view().bounds, 4);
+            core::render_args args;
+            args.src = src.view();
+            args.dst = out.view();
+            args.background = z;
+            args.params = &values;
+            args.geometry = centered_frame(W, H);
+            args.time = 0.53;
+            fx.render(args);
+            return out;
+        };
+        const auto same = [](const core::buffer& a, const core::buffer& b, int x0, int x1) {
+            for (int y = 0; y < H; ++y)
+            {
+                for (int x = x0; x < x1; ++x)
+                {
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        if (std::abs(a.view().at(x, y)[c] - b.view().at(x, y)[c]) > 1e-5f)
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        };
+        const auto keep = [](core::param_values&) {};
+        const core::buffer flat = shaken(nullptr, keep);
+        check(!same(flat, src, 0, W), "f_shake depth test setup moves the image");
+        check(same(shaken(&depth.view(), [&](core::param_values& v) { set(fx, v, "parallax", 0.0); }), flat, 0, W),
+              "f_shake Parallax 0 ignores the depth map");
+        const core::buffer parallax = shaken(&depth.view(), keep);
+        check(same(parallax, src, 33, W), "f_shake Parallax 1 holds the far surface still");
+        check(same(parallax, flat, 0, 24), "f_shake moves the near surface by the full shake");
+        // the near surface slides left, uncovering a gap that is filled from the far surface, not smeared red/blue
+        const auto pure = [&](int x, int y, int c) {
+            const float* o = parallax.view().at(x, y);
+            return std::abs(o[c] - 1.0f) < 1e-3f && std::abs(o[2 - c]) < 1e-3f;
+        };
+        check(std::ranges::all_of(
+                  std::views::iota(0, H),
+                  [&](int y) {
+                      return std::ranges::all_of(std::views::iota(29, 33), [&](int x) { return pure(x, y, 2); }) &&
+                             std::ranges::all_of(std::views::iota(0, 27), [&](int x) { return pure(x, y, 0); });
+                  }),
+              "f_shake fills the parallax gap by stretching the far surface");
+        const core::buffer swing = shaken(&depth.view(), [&](core::param_values& v) { set(fx, v, "parallax", 2.0); });
+        check(std::abs(swing.view().at(34, 10)[2] - 1.0f) < 1e-3f && !same(swing, src, 40, W - 8),
+              "f_shake Parallax 2 moves the far surface against the near one");
+        const core::buffer shown = shaken(&depth.view(), [&](core::param_values& v) { set(fx, v, "show", 1.0); });
+        check(shown.view().at(10, 10)[0] == 0.0f && shown.view().at(50, 10)[0] == 1.0f &&
+                  shown.view().at(50, 10)[3] == 1.0f,
+              "f_shake Show Depth shows the depth map");
+        const core::buffer ranged = shaken(&depth.view(), [&](core::param_values& v) {
+            set(fx, v, "show", 1.0);
+            set(fx, v, "near_depth", 1.0);
+            set(fx, v, "far_depth", 0.0);
+        });
+        check(ranged.view().at(10, 10)[0] == 1.0f && ranged.view().at(50, 10)[0] == 0.0f,
+              "f_shake Show Depth shows the depth after Near Depth and Far Depth, which may run backwards");
+        // everything far: nothing moves, even where the near surface would read past the frame edge
+        core::buffer far(depth.view().bounds, 4);
+        std::fill_n(far.view().data, W * H * 4, 1.0f);
+        check(same(shaken(&far.view(), [&](core::param_values& v) { set(fx, v, "wrap", 0.0); }), src, 0, W),
+              "f_shake reads depth past the frame edge as the edge's depth");
+        const core::buffer busy = shaken(&depth.view(), [&](core::param_values& v) {
+            set(fx, v, "red_phase", 0.05);
+            set(fx, v, "motion_blur", 1.0);
+            set(fx, v, "z_wave_amp", 0.2);
+            set(fx, v, "tilt_wave_amp", 10.0);
+        });
+        check(std::all_of(busy.view().data, busy.view().data + (W * H * 4), [](float c) { return std::isfinite(c); }) &&
+                  !same(busy, parallax, 0, W),
+              "f_shake depth with per-channel paths, motion blur, zoom and tilt renders");
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -2089,5 +2197,6 @@ int main()
     functional_fx_suite::tests::effects_test::melts();
     functional_fx_suite::tests::effects_test::bit_shifts();
     functional_fx_suite::tests::effects_test::fogs();
+    functional_fx_suite::tests::effects_test::shake_depths();
     return functional_fx_suite::tests::finish("");
 }
