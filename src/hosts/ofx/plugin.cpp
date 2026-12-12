@@ -463,7 +463,8 @@ namespace functional_fx_suite::hosts::ofx::plugin
             par = property_set(source_props).get_double(kOfxImagePropPixelAspectRatio, 0, 1.0);
             check(suites.effects->clipGetRegionOfDefinition(source, time, &rod));
             const double sx = scale_x / par;
-            f = core::frame{(rod.x1 + rod.x2) * 0.5 * sx, -(rod.y1 + rod.y2) * 0.5 * scale_y, (rod.x2 - rod.x1) * sx};
+            f = core::frame{(rod.x1 + rod.x2) * 0.5 * sx, -(rod.y1 + rod.y2) * 0.5 * scale_y, (rod.x2 - rod.x1) * sx,
+                            (rod.y2 - rod.y1) * scale_y};
         }
     };
 

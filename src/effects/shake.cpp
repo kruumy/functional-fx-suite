@@ -387,7 +387,8 @@ namespace functional_fx_suite::effects::shake
         [[nodiscard]] double at(double x, double y) const
         {
             const core::image& img = z.view();
-            if (mode == core::sample::wrap::none)
+            // an empty depth image has no edge to clamp to; bilinear reads it as 0
+            if (mode == core::sample::wrap::none && !img.bounds.empty())
             {
                 x = std::clamp(x, img.bounds.x0 + 0.5, img.bounds.x1 - 0.5);
                 y = std::clamp(y, img.bounds.y0 + 0.5, img.bounds.y1 - 0.5);

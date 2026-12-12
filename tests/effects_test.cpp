@@ -2355,6 +2355,51 @@ namespace functional_fx_suite::tests::effects_test
               "f_vhs counter follows time");
         check(white(display(1, false, true, 0.25), status_area) > 0, "f_vhs text on tape still shows");
 
+        // padding around the source (an upstream effect that grows the layer) leaves the frame's look alone
+        {
+            const core::effect& fx = *effects::catalog::find("f_vhs");
+            core::param_values v(fx.params);
+            clean(fx, v);
+            set(fx, v, "head_switch", 0.05);
+            set(fx, v, "head_switch_height", 0.1);
+            set(fx, v, "scanlines", 0.5);
+            set(fx, v, "lines", 12.0);
+            set(fx, v, "osd_status", 1.0);
+            set(fx, v, "osd_counter", 1.0);
+            constexpr int PAD = 20;
+            core::buffer padded(core::rect{-PAD, -PAD, 64 + PAD, 48 + PAD}, 4);
+            for (int y = 0; y < 48; ++y)
+            {
+                std::copy_n(src.view().at(0, y), 64 * 4, padded.view().at(0, y));
+            }
+            const auto render = [&](const core::image& in) {
+                core::buffer out(in.bounds, 4);
+                core::render_args args;
+                args.src = in;
+                args.dst = out.view();
+                args.params = &v;
+                args.geometry = centered_frame(64, 48);
+                args.time = 1.5;
+                fx.render(args);
+                return out;
+            };
+            const core::buffer plain = render(src.view());
+            const core::buffer grown = render(padded.view());
+            double diff = 0.0;
+            for (int y = 0; y < 48; ++y)
+            {
+                for (int x = 0; x < 64; ++x)
+                {
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        diff = std::max(
+                            diff, static_cast<double>(std::abs(plain.view().at(x, y)[c] - grown.view().at(x, y)[c])));
+                    }
+                }
+            }
+            check(diff < 1e-5, "f_vhs places its lines, head switching and display in the frame, not the source");
+        }
+
         // the extremes of the speeds and sizes render
         check(run("f_vhs", src.view(),
                   [](const core::effect& fx, core::param_values& v) {
@@ -2367,6 +2412,15 @@ namespace functional_fx_suite::tests::effects_test
                       set(fx, v, "vertical_jitter", 1000.0);
                   }).max_diff >= 0.0,
               "f_vhs renders at its extremes");
+    }
+
+    // a NaN pixel (built from its bits, so fast-math builds keep it) takes the lowest output level
+    static void dither_nan()
+    {
+        core::buffer src = card(16, 16);
+        src.view().at(5, 5)[0] = std::bit_cast<float>(0x7fc00000U);
+        const run_result r = run("f_dither", src.view(), [](const core::effect&, core::param_values&) {});
+        check(core::finite(r.out.view().at(4, 4)[1]), "f_dither renders a source holding NaN");
     }
 } // namespace functional_fx_suite::tests::effects_test
 
@@ -2403,5 +2457,6 @@ int main()
     functional_fx_suite::tests::effects_test::fogs();
     functional_fx_suite::tests::effects_test::shake_depths();
     functional_fx_suite::tests::effects_test::vhs_tapes();
+    functional_fx_suite::tests::effects_test::dither_nan();
     return functional_fx_suite::tests::finish("");
 }

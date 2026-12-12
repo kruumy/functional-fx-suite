@@ -10,7 +10,8 @@ namespace functional_fx_suite::core
     {
         double cx = 0; // frame centre in pixel coordinates
         double cy = 0;
-        double width = 1; // frame width in pixels
+        double width = 1;  // frame width in pixels
+        double height = 0; // frame height in pixels; 0 when the host doesn't say, and the source bounds stand in
 
         [[nodiscard]] constexpr double to_px_x(double nx) const
         {

@@ -94,7 +94,7 @@ namespace functional_fx_suite::hosts::ae::plugin
     {
         const double w = in->width * downsample(in->downsample_x);
         const double h = in->height * downsample(in->downsample_y);
-        return core::frame{w * 0.5, h * 0.5, w};
+        return core::frame{w * 0.5, h * 0.5, w, h};
     }
 
     // AE hides params only through the AEGP stream suites; unset where they're missing (Premiere), so params gray out

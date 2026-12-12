@@ -463,12 +463,41 @@ namespace functional_fx_suite::effects::vhs
         return out;
     }
 
+    // the frame in pixels: the host's frame where it gives a height, else the source bounds; the scan lines, bands
+    // and the display are placed in it, so padding around the source doesn't move them
+    struct area
+    {
+        double x0 = 0;
+        double y0 = 0;
+        double x1 = 0;
+        double y1 = 0;
+
+        [[nodiscard]] double width() const
+        {
+            return x1 - x0;
+        }
+        [[nodiscard]] double height() const
+        {
+            return y1 - y0;
+        }
+    };
+
+    static area picture_of(const core::frame& f, const core::rect& src)
+    {
+        if (f.height > 0.0)
+        {
+            return {f.cx - f.width * 0.5, f.cy - f.height * 0.5, f.cx + f.width * 0.5, f.cy + f.height * 0.5};
+        }
+        return {static_cast<double>(src.x0), static_cast<double>(src.y0), static_cast<double>(src.x1),
+                static_cast<double>(src.y1)};
+    }
+
     // draws the enabled labels into the premultiplied `img`, laid out inside `picture`
-    static void draw_osd(const core::image& img, const core::rect& picture, const core::param_values& v,
-                         const core::frame& f, double t)
+    static void draw_osd(const core::image& img, const area& picture, const core::param_values& v, const core::frame& f,
+                         double t)
     {
         const double cell = v.scalar(p::osd_size) * f.width / GLYPH_H;
-        if (cell <= 0.0 || picture.empty())
+        if (cell <= 0.0 || picture.width() <= 0.0 || picture.height() <= 0.0)
         {
             return;
         }
@@ -530,12 +559,12 @@ namespace functional_fx_suite::effects::vhs
 
     // ---- the tape
 
-    static std::vector<row_info> rows_of(const core::render_args& args, const core::rect& b)
+    static std::vector<row_info> rows_of(const core::render_args& args, const core::rect& b, const area& pic)
     {
         const core::param_values& v = *args.params;
         const core::frame& f = args.geometry;
         const double t = args.time;
-        const double height = b.height();
+        const double height = pic.height();
         const std::uint32_t seed = core::noise::seed_bits(v.scalar(p::seed));
         const std::uint32_t frame_seed = core::noise::combine(seed, core::noise::cell(args.frame_number()));
         const double line_px = height / v.scalar(p::lines);
@@ -554,7 +583,7 @@ namespace functional_fx_suite::effects::vhs
         const double tracking = std::max(0.0, v.scalar(p::tracking));
         const double track_half = f.to_px(v.scalar(p::tracking_height)) * 0.5;
         const double track_centre =
-            b.y0 - track_half +
+            pic.y0 - track_half +
             core::damage::floored_mod(
                 t * v.scalar(p::tracking_speed) + core::noise::unit(salted(seed, salt::tracking_phase)), 1.0) *
                 (height + 2.0 * track_half);
@@ -562,16 +591,17 @@ namespace functional_fx_suite::effects::vhs
 
         const double head_shift_px = f.to_px(v.scalar(p::head_switch));
         const double head_px = f.to_px(v.scalar(p::head_switch_height));
-        const double head_top = b.y1 - head_px;
+        const double head_top = pic.y1 - head_px;
 
-        // a crease may run down the picture once per pass, a pass taking 1 / Crease Speed seconds
+        // a crease may run down the picture once per pass, a pass taking 1 / |Crease Speed| seconds; negative speeds
+        // run it up the picture, as negative Tracking Speed does the tracking band
         const double crease_phase = t * v.scalar(p::crease_speed);
         const double crease_slot = std::floor(crease_phase);
         const bool creased =
             core::noise::unit(core::noise::combine(salted(seed, salt::crease_slot), core::noise::cell(crease_slot))) <
             v.scalar(p::crease);
         const double crease_half = f.to_px(v.scalar(p::crease_height)) * 0.5;
-        const double crease_centre = b.y0 - crease_half + (crease_phase - crease_slot) * (height + 2.0 * crease_half);
+        const double crease_centre = pic.y0 - crease_half + (crease_phase - crease_slot) * (height + 2.0 * crease_half);
         constexpr double CREASE_SHIFT = 0.03;
 
         const double phase_noise = v.scalar(p::color_phase_noise);
@@ -596,7 +626,7 @@ namespace functional_fx_suite::effects::vhs
             {
                 row_info& r = rows[static_cast<std::size_t>(y - b.y0)];
                 const double py = y + 0.5;
-                const double in_lines = (py - b.y0) / line_px;
+                const double in_lines = (py - pic.y0) / line_px;
                 r.line = static_cast<std::int64_t>(std::floor(std::clamp(in_lines, -1e15, 1e15)));
                 const double ny = f.to_ny(py);
 
@@ -616,7 +646,7 @@ namespace functional_fx_suite::effects::vhs
                     r.dx += r.tracking * f.to_px(TRACKING_SHIFT) *
                             core::noise::signed_unit(line_hash(salted(frame_seed, salt::tracking_line), r.line));
                 }
-                if (head_px > 0.0 && py > head_top)
+                if (head_px > 0.0 && py > head_top && py < pic.y1)
                 {
                     r.head = std::min(1.0, (py - head_top) / head_px);
                     r.dx += head_shift_px * (0.4 + 0.6 * r.head) *
@@ -654,6 +684,7 @@ namespace functional_fx_suite::effects::vhs
         const core::param_values& v = *args.params;
         const core::frame& f = args.geometry;
         const core::rect& b = args.src.bounds;
+        const area pic = picture_of(f, b);
         const core::image& dst = args.dst;
         if (b.empty())
         {
@@ -666,11 +697,11 @@ namespace functional_fx_suite::effects::vhs
         const core::buffer stamped = on_tape ? core::buffer::copy_of(args.src) : core::buffer{};
         if (on_tape)
         {
-            draw_osd(stamped.view(), b, v, f, args.time);
+            draw_osd(stamped.view(), pic, v, f, args.time);
         }
         const core::image& src = on_tape ? stamped.view() : args.src;
 
-        const std::vector<row_info> rows = rows_of(args, b);
+        const std::vector<row_info> rows = rows_of(args, b, pic);
         const auto row = [&](int y) -> const row_info& { return rows[static_cast<std::size_t>(y - b.y0)]; };
 
         // the displaced picture split into premultiplied luma (Y, A) and color (U, V, A)
@@ -808,7 +839,7 @@ namespace functional_fx_suite::effects::vhs
 
         if (!on_tape)
         {
-            draw_osd(dst, b, v, f, args.time);
+            draw_osd(dst, pic, v, f, args.time);
         }
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),

@@ -1,4 +1,5 @@
 #include "core/buffer.hpp"
+#include "core/finite.hpp"
 #include "core/param_values.hpp"
 #include "effects/catalog.hpp"
 #include <algorithm>
@@ -69,7 +70,10 @@ Vectors take comma-separated values (center=0.1,0.2); choices take their index.
         const double v = str.empty() || std::isspace(static_cast<unsigned char>(str.front())) || str.front() == '+'
                              ? 0.0
                              : std::strtod(str.c_str(), &end);
-        if (end == nullptr || end != str.c_str() + str.size() || errno == ERANGE)
+        // ERANGE also flags underflow, which returns a usable tiny or zero value; only overflow is an error. Hex
+        // floats weren't numbers to from_chars, so they aren't here either
+        const bool hex = str.find_first_of("xX") != std::string::npos;
+        if (end == nullptr || end != str.c_str() + str.size() || hex || (errno == ERANGE && !core::finite(v)))
         {
             throw std::invalid_argument(std::format("not a number: '{}'", s));
         }
@@ -329,7 +333,8 @@ Vectors take comma-separated values (center=0.1,0.2); choices take their index.
         args.src = src.view();
         args.dst = dst.view();
         args.params = &values;
-        args.geometry = core::frame{bounds.width() * 0.5, bounds.height() * 0.5, static_cast<double>(bounds.width())};
+        args.geometry = core::frame{bounds.width() * 0.5, bounds.height() * 0.5, static_cast<double>(bounds.width()),
+                                    static_cast<double>(bounds.height())};
         fx->render(args);
         write_ppm(o.out, dst.view());
         return 0;
