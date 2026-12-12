@@ -35,7 +35,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # each job runs the matching release preset from CMakePresets.json, so CI and local builds stay in sync
+          # each job runs the matching release preset from CMakePresets.json, so CI and local builds stay in sync;
+          # the in-process AE/OFX host tests are Windows-only, the other jobs run effects_test
           - name: Windows (clang-cl)
             os: windows-2022
             preset: windows-release

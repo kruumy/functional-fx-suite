@@ -147,9 +147,10 @@ All four are required; the category and time flag must match the descriptor.
    with `run("f_<name>", src.view(), setup)`: an identity case (e.g. amount 0 equals the source), a visible change at
    the defaults, determinism (same output twice) and anything specific to the effect.
 2. `cmake --workflow --preset <os>-release`. `effects_test` checks the param table (unique ids and names, defaults in
-   range); `ae_host_test` and `ofx_host_test` check the built plugins against the core render.
+   range); on Windows, `ae_host_test` and `ofx_host_test` also check the built plugins against the core render.
 3. Look at it: `build/fxrender f_<name> amount=0.5 --out out.ppm`.
-4. Before release, run an ASan + UBSan build if you have one set up (a local `CMakeUserPresets.json` preset).
+4. Before release, run an ASan + UBSan build if you have one set up (a local `CMakeUserPresets.json` preset that
+   inherits from one of the `<os>-debug` presets).
 
 ## Changing an existing effect
 
