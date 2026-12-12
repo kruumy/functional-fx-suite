@@ -132,7 +132,7 @@ Reading other times or frames:
 
 ### 5. Register
 
-All four are required; the category and time flag must match the descriptor.
+All five are required; the category and time flag must match the descriptor.
 
 1. `src/effects/catalog.cpp`: `#include "effects/<name>.hpp"`, add `&<name>::get()` to `all()` and bump the
    array size.
@@ -140,6 +140,7 @@ All four are required; the category and time flag must match the descriptor.
 3. `CMakeLists.txt`: add `<name>` to `FFX_EFFECTS` (builds the OFX plugin and adds it to the host tests).
 4. `CMakeLists.txt`: add `ffx_add_ae_plugin(<name> CATEGORY "Functional Stylize")`, with `TIME_VARYING` when
    `.time_varying` is true and `WIDE_TIME` when it uses `params_at` or `frame_offsets`.
+5. Add the effect to its category in the `README.md`.
 
 ### 6. Test
 
