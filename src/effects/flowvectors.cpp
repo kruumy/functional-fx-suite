@@ -304,9 +304,10 @@ namespace functional_fx_suite::effects::flowvectors
                 const int ni = std::max(0, static_cast<int>(std::ceil((b.x1 - g.cx) / spacing) - i0));
                 const int nj = std::max(0, static_cast<int>(std::ceil((b.y1 - g.cy) / spacing) - j0));
                 // the rows each point's strokes cover, and per grid row the union, so bands skip points out of reach
+                // an empty extent runs backwards from the largest finite double to the lowest, so it reaches no
+                // band and any real extent replaces it; finite, since fast-math builds assume infinity never occurs
                 using extent = std::array<double, 2>;
-                constexpr extent NONE{std::numeric_limits<double>::infinity(),
-                                      -std::numeric_limits<double>::infinity()};
+                constexpr extent NONE{std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest()};
                 std::vector<extent> points(static_cast<std::size_t>(ni) * static_cast<std::size_t>(nj), NONE);
                 std::vector<extent> rows(static_cast<std::size_t>(nj), NONE);
                 const auto cover = [](extent& c, const extent& add) {
