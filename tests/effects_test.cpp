@@ -586,11 +586,10 @@ namespace functional_fx_suite::tests::effects_test
                   run("f_digitaldamage", src.view(), none, 1.25).sum_diff,
               "f_digitaldamage is repeatable");
 
-        // Brights Noise alone over a white frame, in every row
+        // Brights Noise alone, in every row of a frame that is all brights
         {
-            const core::buffer white = solid(src.view().bounds, 1.0f);
-            const auto brights = [&](double saturation, bool invert) {
-                return run("f_digitaldamage", white.view(),
+            const auto brights = [&](const core::image& frame, double saturation, bool invert) {
+                return run("f_digitaldamage", frame,
                            [saturation, invert](const core::effect& fx, core::param_values& v) {
                                for (const char* stage : {"shift", "pixelate", "block_noise", "invert"})
                                {
@@ -602,41 +601,58 @@ namespace functional_fx_suite::tests::effects_test
                                set(fx, v, "brights_invert", invert ? 1.0 : 0.0);
                            });
             };
-            const auto gray = [](const run_result& r) {
-                const core::image o = r.out.view();
-                for (int y = o.bounds.y0; y < o.bounds.y1; ++y)
+            // largest |f(a, b)| over the pixels of two outputs
+            const auto worst = [](const run_result& r1, const run_result& r2, auto&& f) {
+                double e = 0.0;
+                const core::image o1 = r1.out.view();
+                const core::image o2 = r2.out.view();
+                for (int y = o1.bounds.y0; y < o1.bounds.y1; ++y)
                 {
-                    for (int x = o.bounds.x0; x < o.bounds.x1; ++x)
+                    for (int x = o1.bounds.x0; x < o1.bounds.x1; ++x)
                     {
-                        const float* p = o.at(x, y);
-                        if (p[0] != p[1] || p[1] != p[2])
-                        {
-                            return false;
-                        }
+                        e = std::max(e, std::abs(static_cast<double>(f(o1.at(x, y), o2.at(x, y)))));
                     }
                 }
-                return true;
+                return e;
             };
-            const run_result rainbow = brights(1.0, false);
-            const run_result mono = brights(0.0, false);
-            const run_result inverted = brights(0.0, true);
-            check(rainbow.max_diff > 0.1 && !gray(rainbow), "f_digitaldamage Brights Noise is colored by default");
-            check(mono.max_diff > 0.1 && gray(mono), "f_digitaldamage Brights Saturation 0 is gray");
-            double invert_error = 0.0;
-            const core::image m = mono.out.view();
-            const core::image i = inverted.out.view();
-            for (int y = m.bounds.y0; y < m.bounds.y1; ++y)
+            const auto gray_error = [](const float* p, const float*) {
+                return std::max(std::abs(p[0] - p[1]), std::abs(p[1] - p[2]));
+            };
+            const core::buffer white = solid(src.view().bounds, 1.0f);
+            const run_result rainbow = brights(white.view(), 1.0, false);
+            const run_result mono = brights(white.view(), 0.0, false);
+            check(rainbow.max_diff > 0.1 && worst(rainbow, rainbow, gray_error) > 0.1,
+                  "f_digitaldamage Brights Noise is colored by default");
+            check(mono.max_diff > 0.1 && worst(mono, mono, gray_error) == 0.0,
+                  "f_digitaldamage Brights Saturation 0 is gray");
+            check(worst(rainbow, brights(white.view(), 0.999999, false),
+                        [](const float* p, const float* q) {
+                            return std::max({std::abs(p[0] - q[0]), std::abs(p[1] - q[1]), std::abs(p[2] - q[2])});
+                        }) < 1e-4,
+                  "f_digitaldamage Brights Saturation is continuous at its default");
+            for (const double saturation : {0.0, 1.0})
             {
-                for (int x = m.bounds.x0; x < m.bounds.x1; ++x)
-                {
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        invert_error = std::max(invert_error, std::abs(1.0 - m.at(x, y)[c] - i.at(x, y)[c]));
-                    }
-                    invert_error = std::max(invert_error, static_cast<double>(std::abs(m.at(x, y)[3] - i.at(x, y)[3])));
-                }
+                const run_result plain = brights(white.view(), saturation, false);
+                const run_result inverted = brights(white.view(), saturation, true);
+                const double error = worst(plain, inverted, [](const float* p, const float* q) {
+                    return std::max({std::abs(1.0f - p[0] - q[0]), std::abs(1.0f - p[1] - q[1]),
+                                     std::abs(1.0f - p[2] - q[2]), std::abs(p[3] - q[3])});
+                });
+                check(error < 1e-6,
+                      std::format("f_digitaldamage Brights Invert at Saturation {} inverts the noise color only",
+                                  saturation));
             }
-            check(invert_error < 1e-6, "f_digitaldamage Brights Invert inverts the noise color only");
+            // oversaturated, inverted noise over a premultiplied 0.7 alpha white stays in 0..alpha
+            const core::buffer faded = solid(src.view().bounds, 0.7f);
+            for (const double saturation : {3.0, -2.0})
+            {
+                const run_result r = brights(faded.view(), saturation, true);
+                const double outside = worst(r, r, [](const float* p, const float*) {
+                    return std::max({-p[0], -p[1], -p[2], p[0] - p[3], p[1] - p[3], p[2] - p[3], 0.0f});
+                });
+                check(r.max_diff > 0.1 && outside == 0.0,
+                      std::format("f_digitaldamage Brights Invert at Saturation {} stays premultiplied", saturation));
+            }
         }
 
         // no reception and flat scan lines leave only the dissolve(darks, lights, 0.5) identity

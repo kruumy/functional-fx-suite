@@ -97,7 +97,7 @@ namespace functional_fx_suite::effects::digitaldamage
         param::scalar(51, "brights_saturation", "Brights Saturation")
             .value(1)
             .range(-UNBOUNDED, UNBOUNDED)
-            .slider(0, 1),
+            .slider(0, 2),
         param::toggle(52, "brights_invert", "Brights Invert"),
         param::group_end(19, "brights_noise_details_end"),
         param::toggle(20, "pixelate", "Pixelate").value(1),
@@ -312,14 +312,19 @@ namespace functional_fx_suite::effects::digitaldamage
                         const noise_blocks n = noise_blocks_at(xx, yy);
                         core::color::rgb noise{};
                         std::ranges::transform(n.color, noise.begin(), [](double c) { return static_cast<float>(c); });
-                        // Saturation 1 skips the lerp so the default stays bit-exact
+                        // Saturation 1 skips the lerp so the default stays bit-exact; past 0..1 it extrapolates,
+                        // so the noise is kept from going negative
                         if (brights_saturation != 1.0f)
                         {
                             noise = core::color::sat_scale(noise, brights_saturation);
+                            std::ranges::transform(noise, noise.begin(), [](float c) { return std::max(c, 0.0f); });
                         }
+                        // inverted against the pixel's alpha so the result stays premultiplied
                         if (brights_invert)
                         {
-                            std::ranges::transform(noise, noise.begin(), [](float c) { return 1.0f - c; });
+                            const float a = d[3];
+                            std::ranges::transform(noise, noise.begin(),
+                                                   [a](float c) { return std::max(a - c, 0.0f); });
                         }
                         std::ranges::copy(noise, d);
                     }
