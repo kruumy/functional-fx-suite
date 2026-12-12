@@ -56,6 +56,7 @@
 #include "effects/tritone.hpp"
 #include "effects/tvdamage.hpp"
 #include "effects/ultraglow.hpp"
+#include "effects/vhs.hpp"
 #include "effects/vignette.hpp"
 #include "effects/warpchroma.hpp"
 #include "effects/warpfisheye.hpp"
@@ -69,7 +70,7 @@ namespace functional_fx_suite::effects::catalog
 {
     std::span<const core::effect* const> all()
     {
-        static const std::array<const core::effect*, 63> EFFECTS{
+        static const std::array<const core::effect*, 64> EFFECTS{
             &shake::get(),         &tint::get(),          &rays::get(),         &glow::get(),
             &ultraglow::get(),     &glowaura::get(),      &glowdark::get(),     &glowrings::get(),
             &glint::get(),         &hotspots::get(),      &edgerays::get(),     &vignette::get(),
@@ -85,7 +86,7 @@ namespace functional_fx_suite::effects::catalog
             &reverseedits::get(),  &lensdirt::get(),      &digitize::get(),     &heatdistortion::get(),
             &edgeextend::get(),    &motionwarp::get(),    &tiltshift::get(),    &datamosh::get(),
             &slitscan::get(),      &crt::get(),           &dither::get(),       &flowvectors::get(),
-            &melt::get(),          &bitshift::get(),      &fog::get()};
+            &melt::get(),          &bitshift::get(),      &fog::get(),          &vhs::get()};
         return EFFECTS;
     }
 

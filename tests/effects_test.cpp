@@ -2231,6 +2231,128 @@ namespace functional_fx_suite::tests::effects_test
         check(red(0) == 0.25f && red(1) == 0.25f && red(2) == 0.25f && red(3) == 0.5f,
               "retime shifts that are NaN or infinite read span.lo, also in fast-math builds");
     }
+
+    static void vhs_tapes()
+    {
+        const core::buffer src = card(64, 48);
+        const auto none = [](const core::effect&, core::param_values&) {};
+        const auto clean = [](const core::effect& fx, core::param_values& v) {
+            set(fx, v, "tape_grade", 0.0);
+            for (const std::string_view name :
+                 {"luma_softness", "sharpen", "chroma_softness", "chroma_shift_x", "chroma_wobble", "luma_noise",
+                  "chroma_noise", "color_phase_noise", "dropouts", "tracking", "wobble", "line_jitter", "head_switch",
+                  "head_switch_noise", "crease", "scanlines", "field_offset"})
+            {
+                set(fx, v, name, 0.0);
+            }
+        };
+        check(run("f_vhs", src.view(), clean).max_diff < 1e-5, "f_vhs with every stage off is identity");
+
+        double total = 0.0;
+        for (double t = 0.0; t < 1.0; t += 0.125)
+        {
+            total += run("f_vhs", src.view(), none, t).max_diff;
+        }
+        check(total > 0.5, "f_vhs changes the clip at the defaults");
+        check(run("f_vhs", src.view(), none, 1.25).sum_diff == run("f_vhs", src.view(), none, 1.25).sum_diff,
+              "f_vhs is repeatable");
+        check(run("f_vhs", src.view(), none, 1.25).sum_diff != run("f_vhs", src.view(), none, 1.25 + 1.0 / 24).sum_diff,
+              "f_vhs noise changes every frame");
+        check(run("f_vhs", src.view(), none, 1.25).sum_diff !=
+                  run(
+                      "f_vhs", src.view(),
+                      [](const core::effect& fx, core::param_values& v) { set(fx, v, "seed", 0.5); }, 1.25)
+                      .sum_diff,
+              "f_vhs seed changes the noise");
+
+        // a color shift alone moves color, not brightness
+        const run_result shifted = run("f_vhs", src.view(), [&](const core::effect& fx, core::param_values& v) {
+            clean(fx, v);
+            set(fx, v, "chroma_shift_x", 0.05);
+        });
+        double luma_diff = 0.0;
+        for (int y = 0; y < 48; ++y)
+        {
+            for (int x = 4; x < 60; ++x)
+            {
+                const float* o = shifted.out.view().at(x, y);
+                const float* i = src.view().at(x, y);
+                const auto l = [](const float* c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; };
+                luma_diff = std::max(luma_diff, std::abs(l(o) - l(i)));
+            }
+        }
+        check(shifted.max_diff > 0.05 && luma_diff < 1e-5, "f_vhs Chroma Shift moves only the color");
+
+        // head switching bends only the bottom of the picture
+        const run_result head = run("f_vhs", src.view(), [&](const core::effect& fx, core::param_values& v) {
+            clean(fx, v);
+            set(fx, v, "head_switch", 0.05);
+            set(fx, v, "head_switch_height", 0.1);
+        });
+        double top = 0.0;
+        double bottom = 0.0;
+        for (int x = 0; x < 64; ++x)
+        {
+            for (int c = 0; c < 4; ++c)
+            {
+                top =
+                    std::max(top, static_cast<double>(std::abs(head.out.view().at(x, 2)[c] - src.view().at(x, 2)[c])));
+                bottom = std::max(
+                    bottom, static_cast<double>(std::abs(head.out.view().at(x, 46)[c] - src.view().at(x, 46)[c])));
+            }
+        }
+        check(top < 1e-5 && bottom > 0.05, "f_vhs Head Switch Shift moves only the bottom lines");
+
+        // the deck display: white text over a black clip, the counter following time
+        const core::buffer black = solid(core::rect{0, 0, 160, 120}, 0.0f);
+        const auto display = [&](double status, bool counter, bool on_tape, double t) {
+            return run(
+                "f_vhs", black.view(),
+                [&](const core::effect& fx, core::param_values& v) {
+                    clean(fx, v);
+                    set(fx, v, "osd_status", status);
+                    set(fx, v, "osd_counter", counter ? 1.0 : 0.0);
+                    set(fx, v, "osd_on_tape", on_tape ? 1.0 : 0.0);
+                    set(fx, v, "osd_size", 0.05);
+                },
+                t);
+        };
+        const auto white = [](const run_result& r, core::rect area) {
+            int n = 0;
+            for (int y = area.y0; y < area.y1; ++y)
+            {
+                for (int x = area.x0; x < area.x1; ++x)
+                {
+                    n += r.out.view().at(x, y)[0] > 0.99f && r.out.view().at(x, y)[3] > 0.99f ? 1 : 0;
+                }
+            }
+            return n;
+        };
+        const core::rect status_area{0, 0, 160, 40};
+        const core::rect counter_area{0, 80, 160, 120};
+        check(white(display(0, false, false, 0.25), core::rect{0, 0, 160, 120}) == 0, "f_vhs draws no text when off");
+        check(white(display(1, false, false, 0.25), status_area) > 20, "f_vhs draws the Play status");
+        check(white(display(2, false, false, 0.25), status_area) > 20 &&
+                  white(display(2, false, false, 0.75), status_area) == 0,
+              "f_vhs Pause blinks");
+        check(display(0, true, false, 0.25).sum_diff != display(0, true, false, 1.25).sum_diff &&
+                  white(display(0, true, false, 0.25), counter_area) > 20,
+              "f_vhs counter follows time");
+        check(white(display(1, false, true, 0.25), status_area) > 0, "f_vhs text on tape still shows");
+
+        // the extremes of the speeds and sizes render
+        check(run("f_vhs", src.view(),
+                  [](const core::effect& fx, core::param_values& v) {
+                      set(fx, v, "lines", 1.0);
+                      set(fx, v, "crease", 1.0);
+                      set(fx, v, "crease_speed", 0.0);
+                      set(fx, v, "tracking_height", 0.0);
+                      set(fx, v, "noise_size", 0.0001);
+                      set(fx, v, "dropouts", 1.0);
+                      set(fx, v, "vertical_jitter", 1000.0);
+                  }).max_diff >= 0.0,
+              "f_vhs renders at its extremes");
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -2265,5 +2387,6 @@ int main()
     functional_fx_suite::tests::effects_test::bit_shifts();
     functional_fx_suite::tests::effects_test::fogs();
     functional_fx_suite::tests::effects_test::shake_depths();
+    functional_fx_suite::tests::effects_test::vhs_tapes();
     return functional_fx_suite::tests::finish("");
 }

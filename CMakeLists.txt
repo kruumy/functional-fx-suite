@@ -34,7 +34,7 @@ set(FFX_EFFECTS shake tint rays glow ultraglow glowaura glowdark glowrings glint
     pseudocolor psykoblobs psykostripes ascii rollingbar zdefocus lensflare timewarprgb
     timedisplace motiondetect freezeframe jitterframes reverseedits lensdirt digitize
     heatdistortion edgeextend motionwarp tiltshift datamosh slitscan crt dither
-    flowvectors melt bitshift fog)
+    flowvectors melt bitshift fog vhs)
 
 add_library(${PROJECT_NAME} STATIC
     src/core/blur.cpp
@@ -109,6 +109,7 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/tritone.cpp
     src/effects/tvdamage.cpp
     src/effects/ultraglow.cpp
+    src/effects/vhs.cpp
     src/effects/vignette.cpp
     src/effects/warpchroma.cpp
     src/effects/warpfisheye.cpp
@@ -184,6 +185,7 @@ if(FFX_BUILD_AE)
         ffx_add_ae_plugin(pixelsort CATEGORY "Functional Stylize")
         ffx_add_ae_plugin(digitaldamage CATEGORY "Functional Stylize" TIME_VARYING)
         ffx_add_ae_plugin(tvdamage CATEGORY "Functional Stylize" TIME_VARYING)
+        ffx_add_ae_plugin(vhs CATEGORY "Functional Stylize" TIME_VARYING)
         ffx_add_ae_plugin(filmdamage CATEGORY "Functional Stylize" TIME_VARYING)
         ffx_add_ae_plugin(distort CATEGORY "Functional Distort")
         ffx_add_ae_plugin(distortblur CATEGORY "Functional Distort")
