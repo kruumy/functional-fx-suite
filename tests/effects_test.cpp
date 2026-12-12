@@ -1721,6 +1721,37 @@ namespace functional_fx_suite::tests::effects_test
             check(two_levels && std::abs(mean - 0.25) < 0.03,
                   std::format("f_dither method {} keeps the mean with two levels ({})", method, mean));
         }
+        // every output is exactly one of the levels n / (Levels - 1); 50 levels has 49 * (1 / 49) != 1 in float, so
+        // a reciprocal shortcut shows up there too
+        for (const double method : {0.0, 1.0})
+        {
+            for (const int levels : {2, 3, 50})
+            {
+                const run_result res = run("f_dither", src.view(), [&](const core::effect& fx, core::param_values& v) {
+                    set(fx, v, "method", method);
+                    set(fx, v, "levels", levels);
+                    set(fx, v, "pixel_size", 0.0);
+                });
+                std::set<float> exact;
+                for (int n = 0; n < levels; ++n)
+                {
+                    exact.insert(static_cast<float>(static_cast<double>(n) / (levels - 1)));
+                }
+                const auto out = res.out.view();
+                bool on_levels = true;
+                for (int y = out.bounds.y0; y < out.bounds.y1; ++y)
+                {
+                    for (int x = out.bounds.x0; x < out.bounds.x1; ++x)
+                    {
+                        const float* d = out.at(x, y);
+                        on_levels = on_levels &&
+                                    (d[3] != 1.0f || std::all_of(d, d + 3, [&](float c) { return exact.contains(c); }));
+                    }
+                }
+                check(on_levels,
+                      std::format("f_dither method {} with {} levels outputs exactly those levels", method, levels));
+            }
+        }
         const run_result cells = run("f_dither", quarter.view(), dithered(0.0, 1.0, 4.0 / 64.0));
         check(std::ranges::all_of(std::array{1, 2, 3},
                                   [&](int i) { return cells.out.view().at(i, i)[0] == cells.out.view().at(0, 0)[0]; }),

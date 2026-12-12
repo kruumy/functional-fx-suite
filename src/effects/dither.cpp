@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace functional_fx_suite::effects::dither
 {
@@ -81,7 +82,16 @@ namespace functional_fx_suite::effects::dither
                 std::fill_n(q, 3, core::color::luma(q[0], q[1], q[2]));
             }
         });
-        const auto quantize = [steps](float x) { return std::clamp(std::round(x * steps), 0.0f, steps) / steps; };
+        // the output levels, divided once here: dividing per channel lets fast-math builds (gcc -ffast-math) vectorize
+        // it as an approximate reciprocal, so level 1 of 1 came out as 0.99999994
+        std::vector<float> level(static_cast<std::size_t>(steps) + 1);
+        for (std::size_t n = 0; n < level.size(); ++n)
+        {
+            level[n] = static_cast<float>(static_cast<double>(n) / static_cast<double>(steps));
+        }
+        const auto quantize = [&](float x) {
+            return level[static_cast<std::size_t>(std::clamp(std::round(x * steps), 0.0f, steps))];
+        };
 
         if (static_cast<method>(v.choice(p::method)) == method::ordered)
         {
