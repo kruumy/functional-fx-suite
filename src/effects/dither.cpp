@@ -1,5 +1,6 @@
 #include "effects/dither.hpp"
 #include "core/color.hpp"
+#include "core/finite.hpp"
 #include "core/mask.hpp"
 #include "core/mip.hpp"
 #include "core/parallel.hpp"
@@ -89,8 +90,11 @@ namespace functional_fx_suite::effects::dither
         {
             level[n] = static_cast<float>(static_cast<double>(n) / static_cast<double>(steps));
         }
+        // NaN (a NaN source pixel, or color over a denormal alpha) takes level 0 rather than an undefined index;
+        // core::finite, as fast-math builds fold a NaN compare away
         const auto quantize = [&](float x) {
-            return level[static_cast<std::size_t>(std::clamp(std::round(x * steps), 0.0f, steps))];
+            const float n = core::finite(x) ? std::clamp(std::round(x * steps), 0.0f, steps) : 0.0f;
+            return level[static_cast<std::size_t>(n)];
         };
 
         if (static_cast<method>(v.choice(p::method)) == method::ordered)

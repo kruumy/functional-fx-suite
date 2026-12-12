@@ -57,6 +57,6 @@ namespace functional_fx_suite::tests
     // a w x h frame centred in its pixels, as the hosts describe a layer
     inline core::frame centered_frame(int w, int h)
     {
-        return core::frame{w * 0.5, h * 0.5, static_cast<double>(w)};
+        return core::frame{w * 0.5, h * 0.5, static_cast<double>(w), static_cast<double>(h)};
     }
 } // namespace functional_fx_suite::tests

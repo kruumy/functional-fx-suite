@@ -255,78 +255,6 @@ namespace functional_fx_suite::effects::tvdamage
 
     static constexpr double TAU = 2.0 * std::numbers::pi;
 
-    // floored, so the result takes the sign of m
-    static double floored_mod(double a, double m)
-    {
-        return m != 0.0 ? a - std::floor(a / m) * m : 0.0;
-    }
-
-    // dropout arguments; lengths in xy units, scale in lines per xy unit
-    struct dropout_spec
-    {
-        double amount = 0;
-        double scale = 1;
-        double line_rel_height = 1;
-        double gap_min = 0;
-        double gap_max = 0;
-        double len_min = 0;
-        double len_max = 0;
-        double y_freq = 0; // 0 takes every line
-        double y_threshold = 0;
-        int y_octaves = 1;
-        double y_lo = -1;
-        double y_hi = 1;
-        std::uint32_t dash_seed = 0;
-        std::uint32_t line_seed = 0;
-    };
-
-    using dashes = std::vector<std::pair<double, double>>;
-
-    // dropouts: on scan lines picked by a noise along y,
-    // dashes of random length separated by random gaps run from the left edge; returns this row's dashes in x
-    static dashes dropout_row(const dropout_spec& s, double y)
-    {
-        dashes out;
-        if (s.amount == 0.0 || y < s.y_lo || y > s.y_hi || s.scale <= 0.0)
-        {
-            return out;
-        }
-        const double ly = y * s.scale;
-        const double line = std::floor(ly);
-        if (ly - line >= s.line_rel_height)
-        {
-            return out;
-        }
-        if (s.y_freq > 0.0 &&
-            core::noise::fbm_2d(s.line_seed, 0.0, line / s.scale * s.y_freq, std::max(1, s.y_octaves)) <= s.y_threshold)
-        {
-            return out;
-        }
-        constexpr double MIN_STEP = 0.002;
-        constexpr int MAX_DASHES = 2048;
-        const std::uint32_t h = core::noise::combine(s.dash_seed, core::noise::cell(line));
-        double pos = -1.0 - core::noise::unit(h) * s.gap_max;
-        for (int i = 0; i < MAX_DASHES && pos < 1.0; ++i)
-        {
-            const std::uint32_t hi = core::noise::combine(h, static_cast<std::uint32_t>(i));
-            const double gap = s.gap_min + (s.gap_max - s.gap_min) * core::noise::unit(hi);
-            const double len = s.len_min + (s.len_max - s.len_min) * core::noise::unit(core::noise::hash(hi));
-            const double start = pos + std::max(gap, 0.0);
-            const double end = start + std::max(len, 0.0);
-            if (end > start)
-            {
-                out.emplace_back(start, end);
-            }
-            pos = std::max(end, pos + MIN_STEP);
-        }
-        return out;
-    }
-
-    static double in_dash(const dashes& d, double x)
-    {
-        return std::ranges::any_of(d, [x](const auto& r) { return x >= r.first && x < r.second; }) ? 1.0 : 0.0;
-    }
-
     struct ghost
     {
         double offset_px = 0;
@@ -486,44 +414,46 @@ namespace functional_fx_suite::effects::tvdamage
         const double v_seed = seed + 6.789;
         // placed in rolled coordinates, two lines inside the frame border the roll brings into view
         const double border_top = aspect + 2.0 / dropout_scale;
-        const dropout_spec border{.amount = hold_y_shift != 0.0 ? v.scalar(p::border_data) : 0.0,
-                                  .scale = dropout_scale,
-                                  .line_rel_height = 0.9,
-                                  .gap_min = 0.05,
-                                  .gap_max = 0.5,
-                                  .len_min = 0.0,
-                                  .len_max = 0.05,
-                                  .y_lo = border_top,
-                                  .y_hi = border_top + 2.0 * aspect * v.scalar(p::border_height) - 4.0 / dropout_scale,
-                                  .dash_seed = core::noise::seed_bits(v_seed + t),
-                                  .line_seed = core::noise::seed_bits(v_seed)};
+        const core::damage::dropout_spec border{.amount = hold_y_shift != 0.0 ? v.scalar(p::border_data) : 0.0,
+                                                .scale = dropout_scale,
+                                                .line_rel_height = 0.9,
+                                                .gap_min = 0.05,
+                                                .gap_max = 0.5,
+                                                .len_min = 0.0,
+                                                .len_max = 0.05,
+                                                .y_lo = border_top,
+                                                .y_hi = border_top + 2.0 * aspect * v.scalar(p::border_height) -
+                                                        4.0 / dropout_scale,
+                                                .dash_seed = core::noise::seed_bits(v_seed + t),
+                                                .line_seed = core::noise::seed_bits(v_seed)};
         const double ff_seed = seed + 4.0 + t;
-        const dropout_spec ff_dropouts{.amount = 1.0,
-                                       .scale = dropout_scale,
-                                       .line_rel_height = 0.7,
-                                       .gap_min = 0.1,
-                                       .gap_max = 0.2,
-                                       .len_min = 0.0,
-                                       .len_max = 0.15,
-                                       .dash_seed = core::noise::seed_bits(ff_seed + t),
-                                       .line_seed = core::noise::seed_bits(ff_seed)};
+        const core::damage::dropout_spec ff_dropouts{.amount = 1.0,
+                                                     .scale = dropout_scale,
+                                                     .line_rel_height = 0.7,
+                                                     .gap_min = 0.1,
+                                                     .gap_max = 0.2,
+                                                     .len_min = 0.0,
+                                                     .len_max = 0.15,
+                                                     .dash_seed = core::noise::seed_bits(ff_seed + t),
+                                                     .line_seed = core::noise::seed_bits(ff_seed)};
         const double dropout_seed = seed + frame_number + 4.0;
         // Mono compares with Dropouts Always itself where Color uses 1 - Dropouts Always
         const double always = v.scalar(p::dropouts_always);
         const bool dropouts_this_frame = core::noise::fbm_2d(core::noise::seed_bits(dropout_seed), 0.1 * 5.0, t * 5.0,
                                                              3) > (mono ? always : 1.0 - always);
-        const dropout_spec tape{.amount = dropouts_this_frame ? v.scalar(p::tape_dropout_brightness) : 0.0,
-                                .scale = dropout_scale,
-                                .line_rel_height = 0.9,
-                                .gap_min = v.scalar(p::dropout_gap_length),
-                                .gap_max = 1.0,
-                                .len_min = 0.0,
-                                .len_max = v.scalar(p::dropout_length),
-                                .y_freq = v.scalar(p::dropout_y_freq),
-                                .y_threshold = v.scalar(p::dropout_y_threshold),
-                                .y_octaves = 4,
-                                .dash_seed = core::noise::seed_bits(dropout_seed + t),
-                                .line_seed = core::noise::seed_bits(dropout_seed)};
+        const core::damage::dropout_spec tape{.amount =
+                                                  dropouts_this_frame ? v.scalar(p::tape_dropout_brightness) : 0.0,
+                                              .scale = dropout_scale,
+                                              .line_rel_height = 0.9,
+                                              .gap_min = v.scalar(p::dropout_gap_length),
+                                              .gap_max = 1.0,
+                                              .len_min = 0.0,
+                                              .len_max = v.scalar(p::dropout_length),
+                                              .y_freq = v.scalar(p::dropout_y_freq),
+                                              .y_threshold = v.scalar(p::dropout_y_threshold),
+                                              .y_octaves = 4,
+                                              .dash_seed = core::noise::seed_bits(dropout_seed + t),
+                                              .line_seed = core::noise::seed_bits(dropout_seed)};
 
         // interference: a fine dot grid carrying a carrier at Frequency cycles per dot (rows skewed by half a dot),
         // scrolling at Dots Speed
@@ -608,15 +538,17 @@ namespace functional_fx_suite::effects::tvdamage
                 double ff_mask = 0.0;
                 if (ff_amount != 0.0 && band_frequency != 0.0)
                 {
-                    const double ymod = floored_mod(yy + v.scalar(p::band_shift), 2.0 * aspect / band_frequency);
+                    const double ymod =
+                        core::damage::floored_mod(yy + v.scalar(p::band_shift), 2.0 * aspect / band_frequency);
                     const double yband = ymod > band_height_rel ? 0.0 : ymod / band_height_rel;
                     constexpr double CURVE = 0.3;
                     ff_mask = ff_amount * (yband + (yband * yband - yband) * CURVE);
                 }
-                const double v_wrapped = floored_mod(aspect + yy + hold_y_shift, v_wrap) - aspect;
-                const dashes border_dashes = dropout_row(border, v_wrapped);
-                const dashes ff_dashes = ff_mask != 0.0 ? dropout_row(ff_dropouts, yy) : dashes{};
-                const dashes tape_dashes = dropout_row(tape, yy);
+                const double v_wrapped = core::damage::floored_mod(aspect + yy + hold_y_shift, v_wrap) - aspect;
+                const core::damage::dashes border_dashes = core::damage::dropout_row(border, v_wrapped);
+                const core::damage::dashes ff_dashes =
+                    ff_mask != 0.0 ? core::damage::dropout_row(ff_dropouts, yy) : core::damage::dashes{};
+                const core::damage::dashes tape_dashes = core::damage::dropout_row(tape, yy);
 
                 const double bar_y = yy - bar_offset;
                 const double s1 = std::clamp(std::sin(TAU * bar_frequency * bar_y), center1 - edge1, center1 + edge1);
@@ -633,7 +565,7 @@ namespace functional_fx_suite::effects::tvdamage
                     std::array<double, 3> c{};
                     if (warped)
                     {
-                        const double u = floored_mod(xx + row_shift + 0.2 * ff_mask + 1.0, h_wrap) - 1.0;
+                        const double u = core::damage::floored_mod(xx + row_shift + 0.2 * ff_mask + 1.0, h_wrap) - 1.0;
                         const core::sample::pixel q = core::sample::bilinear(
                             d1v, f.to_px_x(u / core::XY_PER_FRAME_UNIT), f.to_px_y(v_wrapped / core::XY_PER_FRAME_UNIT),
                             core::sample::wrap::none);
@@ -643,8 +575,9 @@ namespace functional_fx_suite::effects::tvdamage
                     {
                         std::copy_n(d1v.at(x, y), 3, c.begin());
                     }
-                    double add = border.amount * in_dash(border_dashes, xx) + ff_mask * in_dash(ff_dashes, xx) +
-                                 tape.amount * in_dash(tape_dashes, xx);
+                    double add = border.amount * core::damage::in_dash(border_dashes, xx) +
+                                 ff_mask * core::damage::in_dash(ff_dashes, xx) +
+                                 tape.amount * core::damage::in_dash(tape_dashes, xx);
 
                     if (interference != 0.0)
                     {
