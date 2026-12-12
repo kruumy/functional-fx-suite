@@ -1,4 +1,5 @@
 #include "core/retime.hpp"
+#include "core/finite.hpp"
 #include "core/parallel.hpp"
 #include <algorithm>
 #include <cmath>
@@ -74,9 +75,10 @@ namespace functional_fx_suite::core::retime
         };
         std::vector<double> shifts(width * static_cast<std::size_t>(dst.bounds.height()));
         parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            // clamped so rounding can't step outside the frames the host was asked for; NaN would index anywhere
+            // clamped so rounding can't step outside the frames the host was asked for; NaN would index anywhere, and
+            // core::finite, unlike std::isfinite, still catches it in fast-math builds
             const double t = shift(x, y);
-            shifts[index(x, y)] = std::isfinite(t) ? std::clamp(t, s.lo, s.hi) : s.lo;
+            shifts[index(x, y)] = finite(t) ? std::clamp(t, s.lo, s.hi) : s.lo;
             std::fill_n(dst.at(x, y), 4, 0.0f);
         });
 
