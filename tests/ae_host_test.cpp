@@ -10,7 +10,6 @@
 #include "test_support.hpp"
 
 #define NOMINMAX
-#include <windows.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -20,6 +19,7 @@
 #include <map>
 #include <string_view>
 #include <vector>
+#include <windows.h>
 
 // minimal in-process After Effects host: param setup, UI updates and one SmartFX render
 namespace functional_fx_suite::tests::ae_host_test

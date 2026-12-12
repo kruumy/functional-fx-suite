@@ -7,7 +7,6 @@
 #include "test_support.hpp"
 
 #define NOMINMAX
-#include <windows.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,6 +20,7 @@
 #include <string>
 #include <variant>
 #include <vector>
+#include <windows.h>
 
 // minimal in-process OFX host: just enough of the property, image effect and parameter suites
 // to drive a plugin through describe, instance creation and one render
