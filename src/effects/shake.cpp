@@ -3,6 +3,7 @@
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
 #include "core/sample.hpp"
+#include "core/zdepth.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -53,6 +54,14 @@ namespace functional_fx_suite::effects::shake
         tilt_wave_freq,
         tilt_phase,
         tilt_group_end,
+        depth_group,
+        parallax,
+        near_depth,
+        far_depth,
+        z_buffer_type,
+        zbuffer_use,
+        show,
+        depth_group_end,
         channels_group,
         red_amplitude,
         green_amplitude,
@@ -84,7 +93,9 @@ namespace functional_fx_suite::effects::shake
     static constexpr std::uint32_t TWITCHY_ONLY = 1U << static_cast<int>(style::twitchy);
     static constexpr std::uint32_t JUMPY_ONLY = 1U << static_cast<int>(style::jumpy);
 
-    // amplitudes are frame-width units, tilt degrees
+    // amplitudes are frame-width units, tilt degrees; Near Depth and Far Depth are depths (0 near, 1 far) read from the
+    // Depth Map layer, and Parallax is how much less the far depth moves than the near one (1: far stays put, above 1:
+    // far moves against near, as if the camera swung around a point in the scene)
     static constexpr std::array<param, static_cast<std::size_t>(p::count)> PARAMS{
         param::choice(1, "style", "Style", "Normal|Twitchy|Jumpy"),
         param::scalar(2, "amplitude", "Amplitude").value(1).range(0, UNBOUNDED).slider(0, 2),
@@ -135,6 +146,14 @@ namespace functional_fx_suite::effects::shake
         param::scalar(39, "tilt_wave_freq", "Tilt Wave Freq").value(0.5).range(0, UNBOUNDED).slider(0, 2),
         param::scalar(40, "tilt_phase", "Tilt Phase").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
         param::group_end(41, "tilt_shake_end"),
+        param::group(55, "depth_parallax", "Depth Parallax"),
+        param::scalar(56, "parallax", "Parallax").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(57, "near_depth", "Near Depth").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(58, "far_depth", "Far Depth").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::choice(59, "z_buffer_type", "Z Buffer Type", "Black is Near|White is Near").value(1),
+        param::choice(60, "zbuffer_use", "ZBuffer Use", "Luma|Alpha"),
+        param::choice(61, "show", "Show", "Result|Depth"),
+        param::group_end(62, "depth_parallax_end"),
         param::group(42, "channels", "Channels"),
         param::scalar(43, "red_amplitude", "Red Amplitude").value(1).range(0, UNBOUNDED).slider(0, 2),
         param::scalar(44, "green_amplitude", "Green Amplitude").value(1).range(0, UNBOUNDED).slider(0, 2),
@@ -186,6 +205,17 @@ namespace functional_fx_suite::effects::shake
         double sin_t = 0;
         double shift_x = 0;
         double shift_y = 0;
+        double base_zoom = 1; // Z Dist, the zoom without Z shake
+
+        // the shift and Z shake times k, as seen by a surface at another depth; tilt turns every depth alike
+        [[nodiscard]] transform scaled(double k) const
+        {
+            if (k == 1.0)
+            {
+                return *this;
+            }
+            return {base_zoom + ((zoom - base_zoom) * k), cos_t, sin_t, shift_x * k, shift_y * k, base_zoom};
+        }
 
         [[nodiscard]] std::array<double, 2> apply(double nx, double ny) const
         {
@@ -282,7 +312,7 @@ namespace functional_fx_suite::effects::shake
             s[k] = shift(m, a, core::noise::seed_bits(m.seed + 0.1 * static_cast<double>(k + 1)), t, twitch_scale);
         }
         const double angle = s[3] * std::numbers::pi / 180.0;
-        return transform{m.z_dist + s[2], std::cos(angle), std::sin(angle), s[0], s[1]};
+        return transform{m.z_dist + s[2], std::cos(angle), std::sin(angle), s[0], s[1], m.z_dist};
     }
 
     static motion read_motion(const core::param_values& v)
@@ -331,7 +361,36 @@ namespace functional_fx_suite::effects::shake
         double length = 0;
     };
 
-    static pass make_pass(const motion& m, const core::render_args& args, bool blur, double blur_length)
+    // the Depth Map layer remapped so Near Depth reads 0 and Far Depth 1; off without a layer or with Parallax 0
+    struct depth_field
+    {
+        core::buffer z;
+        double near = 0;
+        double span = 1;
+        double parallax = 0;
+        core::sample::wrap mode = core::sample::wrap::none;
+
+        [[nodiscard]] bool on() const
+        {
+            return z.view_if_set() != nullptr && parallax != 0.0;
+        }
+
+        // how much a surface at depth t moves, relative to the near one
+        [[nodiscard]] double scale(double t) const
+        {
+            return 1.0 - (parallax * t);
+        }
+
+        // the remapped depth at continuous pixel position (x, y); an empty range is a hard cut at Near Depth
+        [[nodiscard]] double at(double x, double y) const
+        {
+            const double d = core::sample::bilinear(z.view(), x, y, mode)[0];
+            return span > 0.0 ? std::clamp((d - near) / span, 0.0, 1.0) : (d >= near ? 1.0 : 0.0);
+        }
+    };
+
+    static pass make_pass(const motion& m, const core::render_args& args, bool blur, double blur_length,
+                          double max_scale)
     {
         pass ps{evaluate(m, args.time, args.frame_duration), {}, 1, 0};
         if (!blur || blur_length <= 0.0)
@@ -340,39 +399,117 @@ namespace functional_fx_suite::effects::shake
         }
         ps.next = evaluate(m, args.time + args.frame_duration, args.frame_duration);
         ps.length = blur_length;
-        // enough samples that neighbouring taps are about a pixel apart at the frame corners
+        // enough samples that neighbouring taps are about a pixel apart at the frame corners, for the surface that
+        // moves most
         const core::rect& b = args.src.bounds;
         double travel = 0.0;
-        for (const auto& [px, py] :
-             {std::array{b.x0, b.y0}, std::array{b.x1, b.y0}, std::array{b.x0, b.y1}, std::array{b.x1, b.y1}})
+        for (const double k : {1.0, max_scale})
         {
-            const double nx = args.geometry.to_nx(px);
-            const double ny = args.geometry.to_ny(py);
-            const auto q0 = ps.now.apply(nx, ny);
-            const auto q1 = ps.next.apply(nx, ny);
-            travel = std::max(travel, std::hypot(q1[0] - q0[0], q1[1] - q0[1]) * args.geometry.width * blur_length);
+            const transform now = ps.now.scaled(k);
+            const transform next = ps.next.scaled(k);
+            for (const auto& [px, py] :
+                 {std::array{b.x0, b.y0}, std::array{b.x1, b.y0}, std::array{b.x0, b.y1}, std::array{b.x1, b.y1}})
+            {
+                const double nx = args.geometry.to_nx(px);
+                const double ny = args.geometry.to_ny(py);
+                const auto q0 = now.apply(nx, ny);
+                const auto q1 = next.apply(nx, ny);
+                travel = std::max(travel, std::hypot(q1[0] - q0[0], q1[1] - q0[1]) * args.geometry.width * blur_length);
+            }
         }
         constexpr int MAX_SAMPLES = 64;
         ps.samples = std::clamp(static_cast<int>(std::ceil(travel)) + 1, 1, MAX_SAMPLES);
         return ps;
     }
 
-    static core::sample::pixel warp(const core::render_args& args, const pass& ps, double nx, double ny,
-                                    core::sample::wrap mode)
+    // where output point n reads the source, in pixels, for a surface whose motion is scaled by k, f of the way
+    // along the motion-blur streak
+    static std::array<double, 2> source_px(const core::frame& g, const pass& ps, double f, double k, double nx,
+                                           double ny)
     {
-        const auto q0 = ps.now.apply(nx, ny);
+        auto q = ps.now.scaled(k).apply(nx, ny);
+        if (f != 0.0)
+        {
+            const auto q1 = ps.next.scaled(k).apply(nx, ny);
+            q = {q[0] + ((q1[0] - q[0]) * f), q[1] + ((q1[1] - q[1]) * f)};
+        }
+        return {g.to_px_x(q[0]), g.to_px_y(q[1])};
+    }
+
+    // inside a hard depth edge, steps toward its far side, so a gap the near surface opens is filled by stretching the
+    // surface behind it rather than the blend along the edge
+    static std::array<double, 2> far_side(const depth_field& z, std::array<double, 2> p)
+    {
+        constexpr double EDGE = 0.25; // remapped depth change per pixel that counts as an edge
+        constexpr int MAX_STEPS = 3;
+        for (int i = 0; i < MAX_STEPS; ++i)
+        {
+            const double gx = (z.at(p[0] + 1.0, p[1]) - z.at(p[0] - 1.0, p[1])) / 2.0;
+            const double gy = (z.at(p[0], p[1] + 1.0) - z.at(p[0], p[1] - 1.0)) / 2.0;
+            const double slope = std::hypot(gx, gy);
+            if (slope < EDGE)
+            {
+                break;
+            }
+            p = {p[0] + (gx / slope), p[1] + (gy / slope)};
+        }
+        return p;
+    }
+
+    // the source position for output point n. With depth, every depth t would read the source at its own spot; the
+    // pixel shown is the nearest surface whose depth matches the spot it would be read from, found by marching t from
+    // near to far in about one-pixel steps
+    static std::array<double, 2> locate(const core::frame& g, const pass& ps, const depth_field& z, double f, double nx,
+                                        double ny)
+    {
+        const auto at = [&](double t) { return source_px(g, ps, f, z.scale(t), nx, ny); };
+        const auto p0 = at(0.0);
+        if (!z.on())
+        {
+            return p0;
+        }
+        const auto p1 = at(1.0);
+        constexpr int MAX_STEPS = 64;
+        const int steps =
+            std::clamp(static_cast<int>(std::ceil(std::hypot(p1[0] - p0[0], p1[1] - p0[1]))), 1, MAX_STEPS);
+        // miss > 0 while the spot read for depth t holds something farther than t
+        double t_prev = 0.0;
+        double miss_prev = z.at(p0[0], p0[1]);
+        if (miss_prev <= 0.0)
+        {
+            return far_side(z, p0);
+        }
+        for (int i = 1; i <= steps; ++i)
+        {
+            const double t = static_cast<double>(i) / steps;
+            const auto p = i == steps ? p1 : at(t);
+            const double miss = z.at(p[0], p[1]) - t;
+            if (miss <= 0.0)
+            {
+                const double root = t_prev + ((t - t_prev) * miss_prev / (miss_prev - miss));
+                return far_side(z, at(root));
+            }
+            t_prev = t;
+            miss_prev = miss;
+        }
+        return p1;
+    }
+
+    static core::sample::pixel warp(const core::render_args& args, const pass& ps, const depth_field& z, double nx,
+                                    double ny, core::sample::wrap mode)
+    {
         const core::frame& g = args.geometry;
         if (ps.samples <= 1)
         {
-            return core::sample::bilinear(args.src, g.to_px_x(q0[0]), g.to_px_y(q0[1]), mode);
+            const auto p = locate(g, ps, z, 0.0, nx, ny);
+            return core::sample::bilinear(args.src, p[0], p[1], mode);
         }
-        const auto q1 = ps.next.apply(nx, ny);
         core::sample::pixel sum{};
         for (int i = 0; i < ps.samples; ++i)
         {
             const double f = ps.length * i / (ps.samples - 1);
-            const auto px = core::sample::bilinear(args.src, g.to_px_x(q0[0] + (q1[0] - q0[0]) * f),
-                                                   g.to_px_y(q0[1] + (q1[1] - q0[1]) * f), mode);
+            const auto p = locate(g, ps, z, f, nx, ny);
+            const auto px = core::sample::bilinear(args.src, p[0], p[1], mode);
             for (int c = 0; c < 4; ++c)
             {
                 sum[c] += px[c];
@@ -393,6 +530,31 @@ namespace functional_fx_suite::effects::shake
         const bool blur = v.toggle(p::motion_blur);
         const double blur_length = v.scalar(p::mo_blur_length);
         const auto mode = static_cast<core::sample::wrap>(v.choice(p::wrap));
+
+        depth_field z;
+        if (args.background != nullptr)
+        {
+            z.z = core::zdepth::depth(args, v.choice(p::z_buffer_type) == 1, v.choice(p::zbuffer_use) == 1);
+            z.near = v.scalar(p::near_depth);
+            z.span = v.scalar(p::far_depth) - z.near;
+            z.parallax = v.scalar(p::parallax);
+            z.mode = mode;
+        }
+        if (v.choice(p::show) == 1)
+        {
+            const core::buffer shown =
+                z.z.view_if_set() != nullptr
+                    ? std::move(z.z)
+                    : core::zdepth::depth(args, v.choice(p::z_buffer_type) == 1, v.choice(p::zbuffer_use) == 1);
+            const core::image& d = shown.view();
+            core::parallel::for_pixels(args.dst.bounds, [&](int x, int y) {
+                float* o = args.dst.at(x, y);
+                std::fill_n(o, 3, d.bounds.contains(x, y) ? *d.at(x, y) : 0.0f);
+                o[3] = 1.0f;
+            });
+            return;
+        }
+        const double max_scale = z.on() ? std::max(1.0, std::abs(z.scale(1.0))) : 1.0;
 
         const std::array<double, 3> channel_amp{v.scalar(p::red_amplitude), v.scalar(p::green_amplitude),
                                                 v.scalar(p::blue_amplitude)};
@@ -415,7 +577,7 @@ namespace functional_fx_suite::effects::shake
                 m.extra_seed = static_cast<std::uint32_t>(c + 1);
                 m.extra_freq = v.scalar(p::rgb_frequency);
             }
-            passes[c] = make_pass(m, args, blur, blur_length);
+            passes[c] = make_pass(m, args, blur, blur_length, max_scale);
         }
 
         const core::image& dst = args.dst;
@@ -429,7 +591,7 @@ namespace functional_fx_suite::effects::shake
                     float* d = dst.at(x, y);
                     if (!per_channel)
                     {
-                        const auto px = warp(args, passes[0], nx, ny, mode);
+                        const auto px = warp(args, passes[0], z, nx, ny, mode);
                         std::copy(px.begin(), px.end(), d);
                         continue;
                     }
@@ -438,7 +600,7 @@ namespace functional_fx_suite::effects::shake
                     float alpha = 0.0f;
                     for (int c = 0; c < 3; ++c)
                     {
-                        const auto px = warp(args, passes[c], nx, ny, mode);
+                        const auto px = warp(args, passes[c], z, nx, ny, mode);
                         d[c] = px[c];
                         alpha = std::max(alpha, px[3]);
                     }
@@ -457,10 +619,11 @@ namespace functional_fx_suite::effects::shake
             .match_name = "f_shake",
             .name = "f_shake",
             .category = "Functional Distort",
-            .description = "Shakes the clip over time with repeatable random and periodic translation, zoom and tilt.",
+            .description = "Shakes the clip over time with repeatable random and periodic translation, zoom and tilt, "
+                           "with optional parallax from a depth map layer.",
             .params = PARAMS,
             .mask_input = "Mask",
-            .background_input = "",
+            .background_input = "Depth Map",
             .time_varying = true,
             .reads_outside = true,
             .render = render,
