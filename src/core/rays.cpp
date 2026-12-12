@@ -1,8 +1,8 @@
+#include "core/rays.hpp"
 #include "core/color.hpp"
 #include "core/mip.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
-#include "core/rays.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <cmath>
