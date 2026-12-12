@@ -163,8 +163,8 @@ namespace functional_fx_suite::effects::tvdamage
         param::scalar(20, "jitter_amount", "Jitter Amount").value(10).range(-UNBOUNDED, 1000).slider(0, 20),
         param::group_end(21, "interference_details_end"),
         param::group(22, "ghosting_details", "Ghosting Details"),
-        param::scalar(23, "num_ghosts", "Num Ghosts").value(5).range(-UNBOUNDED, 30).slider(0, 10).digits(0),
-        param::scalar(24, "negative_ghosts", "Negative Ghosts").value(0.5).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(23, "num_ghosts", "Num Ghosts").value(5).range(0, 30).slider(0, 10).digits(0),
+        param::scalar(24, "negative_ghosts", "Negative Ghosts").value(0.5).range(0, 1).slider(0, 1),
         param::scalar(25, "spacing", "Spacing").value(0.2).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(26, "vary_position", "Vary Position").value(0.3).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(27, "shift", "Shift").value(0.5).range(-1, 1),
@@ -202,11 +202,11 @@ namespace functional_fx_suite::effects::tvdamage
         param::scalar(59, "band_height", "Band Height").value(0.16).range(-UNBOUNDED, 1).slider(0, 1),
         param::group_end(60, "fast_forward_details_end"),
         param::group(61, "dropouts_details", "Dropouts Details"),
-        param::scalar(62, "dropout_length", "Dropout Length").value(0.25).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(62, "dropout_length", "Dropout Length").value(0.25).range(0, 1).slider(0, 1),
         param::scalar(63, "dropout_gap_length", "Dropout Gap Length").value(0.2).range(-UNBOUNDED, 2).slider(0, 2),
-        param::scalar(64, "dropout_y_freq", "Dropout Y Freq").value(5).range(-UNBOUNDED, 50).slider(0, 50),
-        param::scalar(65, "dropout_y_threshold", "Dropout Y Threshold").value(0.75).range(-UNBOUNDED, 1).slider(0, 1),
-        param::scalar(66, "dropouts_always", "Dropouts Always").value(1).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(64, "dropout_y_freq", "Dropout Y Freq").value(5).range(0, 50).slider(0, 50),
+        param::scalar(65, "dropout_y_threshold", "Dropout Y Threshold").value(0.75).range(0, 1).slider(0, 1),
+        param::scalar(66, "dropouts_always", "Dropouts Always").value(1).range(0, 1).slider(0, 1),
         param::group_end(67, "dropouts_details_end"),
         param::group(68, "vignette_details", "Vignette Details"),
         param::scalar(69, "vignette_radius", "Vignette Radius").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
@@ -239,11 +239,11 @@ namespace functional_fx_suite::effects::tvdamage
         param::color(87, "tint_lights", "Tint Lights").value({1, 1, 1}),
         param::color(88, "tint_darks", "Tint Darks").value({0, 0, 0}),
         param::group_end(89, "color_correct_end"),
-        param::scalar(90, "turn_off", "Turn Off").value(0).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(90, "turn_off", "Turn Off").value(0).range(0, 1).slider(0, 1),
         param::group(91, "turnoff_details", "TurnOff Details"),
-        param::scalar(92, "flare_width", "Flare Width").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 5),
+        param::scalar(92, "flare_width", "Flare Width").value(1).range(0, UNBOUNDED).slider(0, 5),
         param::scalar(93, "flare_brightness", "Flare Brightness").value(2).range(-UNBOUNDED, UNBOUNDED).slider(0, 4),
-        param::scalar(94, "fade_out_time", "Fade Out Time").value(0.7).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(94, "fade_out_time", "Fade Out Time").value(0.7).range(0, 1).slider(0, 1),
         param::group_end(95, "turnoff_details_end"),
         param::scalar(96, "fish_eye", "Fish Eye").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(97, "tv_pixels", "Tv Pixels").value(720).range(1, UNBOUNDED).slider(1, 1440),
@@ -533,11 +533,17 @@ namespace functional_fx_suite::effects::tvdamage
                 const double yy = to_yy(y + 0.5);
                 const double row_shift =
                     h_amount * (core::noise::fbm_2d(h_seed, t * h_freq * 0.2, (yy + h_roll) * h_freq, h_octaves) - 0.5);
-                const double ymod =
-                    core::damage::floored_mod(yy + v.scalar(p::band_shift), 2.0 * aspect / band_frequency);
-                const double yband = ymod > band_height_rel ? 0.0 : ymod / band_height_rel;
-                constexpr double CURVE = 0.3;
-                const double ff_mask = ff_amount * (yband + (yband * yband - yband) * CURVE);
+                // no bands at Band Frequency 0 (the division would turn every row into NaN, even with no
+                // fast forward), and none to compute without Fast Forward Amount
+                double ff_mask = 0.0;
+                if (ff_amount != 0.0 && band_frequency != 0.0)
+                {
+                    const double ymod =
+                        core::damage::floored_mod(yy + v.scalar(p::band_shift), 2.0 * aspect / band_frequency);
+                    const double yband = ymod > band_height_rel ? 0.0 : ymod / band_height_rel;
+                    constexpr double CURVE = 0.3;
+                    ff_mask = ff_amount * (yband + (yband * yband - yband) * CURVE);
+                }
                 const double v_wrapped = core::damage::floored_mod(aspect + yy + hold_y_shift, v_wrap) - aspect;
                 const core::damage::dashes border_dashes = core::damage::dropout_row(border, v_wrapped);
                 const core::damage::dashes ff_dashes =

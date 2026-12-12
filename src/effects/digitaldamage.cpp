@@ -78,7 +78,7 @@ namespace functional_fx_suite::effects::digitaldamage
         param::toggle(5, "shift", "Shift").value(1),
         param::group(6, "shift_details", "Shift Details"),
         param::scalar(7, "shift_amount", "Shift Amount").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(8, "shift_threshold", "Shift Threshold").value(0.3).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(8, "shift_threshold", "Shift Threshold").value(0.3).range(0, 1).slider(0, 1),
         param::scalar(9, "shift_blink_freq", "Shift Blink Freq").value(10).range(0.1, UNBOUNDED).slider(0.1, 20),
         param::scalar(10, "shift_always", "Shift Always").value(0.3).range(-UNBOUNDED, 1).slider(0, 1),
         param::group_end(11, "shift_details_end"),
@@ -96,7 +96,7 @@ namespace functional_fx_suite::effects::digitaldamage
         param::toggle(20, "pixelate", "Pixelate").value(1),
         param::group(21, "pixelate_details", "Pixelate Details"),
         param::scalar(22, "pixelate_frequency", "Pixelate Frequency").value(40).range(1, UNBOUNDED).slider(4, 200),
-        param::scalar(23, "pixelate_hold", "Pixelate Hold").value(0.95).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(23, "pixelate_hold", "Pixelate Hold").value(0.95).range(0, 1).slider(0, 1),
         param::scalar(24, "pixelate_threshold", "Pixelate Threshold").value(0.1).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(25, "pixelate_overdrive", "Pixelate Overdrive")
             .value(1.6)
