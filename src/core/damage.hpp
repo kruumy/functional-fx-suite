@@ -6,6 +6,8 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 namespace functional_fx_suite::core::damage
 {
@@ -65,5 +67,84 @@ namespace functional_fx_suite::core::damage
     {
         const auto [px, py] = frame_pixel(f, x, y);
         return noise::unit(noise::combine(noise::combine(frame_seed, px), py));
+    }
+
+    // floored, so the result takes the sign of m
+    [[nodiscard]] inline double floored_mod(double a, double m)
+    {
+        return m != 0.0 ? a - std::floor(a / m) * m : 0.0;
+    }
+
+    // dropout arguments; lengths in xy units, scale in lines per xy unit
+    struct dropout_spec
+    {
+        double amount = 0;
+        double scale = 1;
+        double line_rel_height = 1;
+        double gap_min = 0;
+        double gap_max = 0;
+        double len_min = 0;
+        double len_max = 0;
+        double y_freq = 0; // 0 takes every line
+        double y_threshold = 0;
+        int y_octaves = 1;
+        double y_lo = -1;
+        double y_hi = 1;
+        std::uint32_t dash_seed = 0;
+        std::uint32_t line_seed = 0;
+    };
+
+    using dashes = std::vector<std::pair<double, double>>;
+
+    // tape dropouts: on scan lines picked by a noise along y (or by the caller, with y_freq 0),
+    // dashes of random length separated by random gaps run from the left edge; returns this row's dashes in x
+    [[nodiscard]] inline dashes dropout_row(const dropout_spec& s, double y)
+    {
+        dashes out;
+        if (s.amount == 0.0 || y < s.y_lo || y > s.y_hi || s.scale <= 0.0)
+        {
+            return out;
+        }
+        const double ly = y * s.scale;
+        const double line = std::floor(ly);
+        if (ly - line >= s.line_rel_height)
+        {
+            return out;
+        }
+        if (s.y_freq > 0.0 &&
+            noise::fbm_2d(s.line_seed, 0.0, line / s.scale * s.y_freq, std::max(1, s.y_octaves)) <= s.y_threshold)
+        {
+            return out;
+        }
+        constexpr double MIN_STEP = 0.002;
+        constexpr int MAX_DASHES = 2048;
+        const std::uint32_t h = noise::combine(s.dash_seed, noise::cell(line));
+        double pos = -1.0 - noise::unit(h) * s.gap_max;
+        for (int i = 0; i < MAX_DASHES && pos < 1.0; ++i)
+        {
+            const std::uint32_t hi = noise::combine(h, static_cast<std::uint32_t>(i));
+            const double gap = s.gap_min + (s.gap_max - s.gap_min) * noise::unit(hi);
+            const double len = s.len_min + (s.len_max - s.len_min) * noise::unit(noise::hash(hi));
+            const double start = pos + std::max(gap, 0.0);
+            const double end = start + std::max(len, 0.0);
+            if (end > start)
+            {
+                out.emplace_back(start, end);
+            }
+            pos = std::max(end, pos + MIN_STEP);
+        }
+        return out;
+    }
+
+    [[nodiscard]] inline double in_dash(const dashes& d, double x)
+    {
+        return std::ranges::any_of(d, [x](const auto& r) { return x >= r.first && x < r.second; }) ? 1.0 : 0.0;
+    }
+
+    // how far along its dash x is, 0 at the start to 1 at the end; -1 outside every dash
+    [[nodiscard]] inline double dash_fraction(const dashes& d, double x)
+    {
+        const auto it = std::ranges::find_if(d, [x](const auto& r) { return x >= r.first && x < r.second; });
+        return it != d.end() ? (x - it->first) / (it->second - it->first) : -1.0;
     }
 } // namespace functional_fx_suite::core::damage

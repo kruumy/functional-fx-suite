@@ -1,6 +1,7 @@
 #include "effects/vhs.hpp"
 #include "core/blur.hpp"
 #include "core/color.hpp"
+#include "core/damage.hpp"
 #include "core/mask.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
@@ -258,11 +259,6 @@ namespace functional_fx_suite::effects::vhs
         return static_cast<float>(knee + over / (1.0 + over / (1.0 - knee)));
     }
 
-    static double fract(double x)
-    {
-        return x - std::floor(x);
-    }
-
     // 1 at the centre of a band, smoothly 0 at half its height and beyond
     static double bump(double distance, double half)
     {
@@ -300,6 +296,7 @@ namespace functional_fx_suite::effects::vhs
         chroma_u,
         chroma_v,
         dropout,
+        dropout_dash,
     };
 
     static std::uint32_t salted(std::uint32_t seed, salt s)
@@ -324,10 +321,8 @@ namespace functional_fx_suite::effects::vhs
         float phase_cos = 1;
         float phase_sin = 0;
         std::int64_t line = 0;
-        double scan = 1; // scan line brightness
-        bool dropout = false;
-        double dropout_start = 0; // frame units
-        double dropout_length = 0;
+        double scan = 1;               // scan line brightness
+        core::damage::dashes dropouts; // xy units
     };
 
     // ---- on-screen display: a 5 x 7 block font, each row's 5 bits left to right from bit 4
@@ -478,7 +473,7 @@ namespace functional_fx_suite::effects::vhs
         std::vector<label> labels;
         const auto s = static_cast<status>(v.choice(p::osd_status));
         const bool blinks = v.toggle(p::osd_blink) && (s == status::pause || s == status::record);
-        if (s != status::off && (!blinks || fract(t) < 0.5))
+        if (s != status::off && (!blinks || core::damage::floored_mod(t, 1.0) < 0.5))
         {
             labels.push_back({status_text(s), margin_x, margin_y});
         }
@@ -556,7 +551,8 @@ namespace functional_fx_suite::effects::vhs
         const double track_half = f.to_px(v.scalar(p::tracking_height)) * 0.5;
         const double track_centre =
             b.y0 - track_half +
-            fract(t * v.scalar(p::tracking_speed) + core::noise::unit(salted(seed, salt::tracking_phase))) *
+            core::damage::floored_mod(
+                t * v.scalar(p::tracking_speed) + core::noise::unit(salted(seed, salt::tracking_phase)), 1.0) *
                 (height + 2.0 * track_half);
         constexpr double TRACKING_SHIFT = 0.04; // frame widths at Tracking Error 1
 
@@ -578,7 +574,17 @@ namespace functional_fx_suite::effects::vhs
         const double hue = v.scalar(p::hue_shift) + grade_of(v.choice(p::tape_grade)).hue;
         const double scanlines = v.scalar(p::scanlines);
         const double dropouts = v.scalar(p::dropouts);
-        const double dropout_length = v.scalar(p::dropout_length);
+        // one dropout line per scan line; the gaps are long enough that most lines get one to three streaks
+        constexpr double HUGE_Y = 1e18;
+        const core::damage::dropout_spec dropout{.amount = 1.0,
+                                                 .scale = 1.0,
+                                                 .gap_min = 0.1,
+                                                 .gap_max = 1.5,
+                                                 .len_min = 0.0,
+                                                 .len_max = core::XY_PER_FRAME_UNIT * v.scalar(p::dropout_length),
+                                                 .y_lo = -HUGE_Y,
+                                                 .y_hi = HUGE_Y,
+                                                 .dash_seed = salted(frame_seed, salt::dropout_dash)};
 
         std::vector<row_info> rows(static_cast<std::size_t>(b.height()));
         core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
@@ -628,13 +634,11 @@ namespace functional_fx_suite::effects::vhs
                 r.phase_sin = static_cast<float>(std::sin(TAU * turns));
                 r.scan = 1.0 - scanlines * (1.0 - core::color::nsin(in_lines - static_cast<double>(r.line) - 0.25));
 
+                // a line that drops out carries a few streaks with random gaps
                 const std::uint32_t h = line_hash(salted(frame_seed, salt::dropout), r.line);
-                if (core::noise::unit(h) < dropouts && dropout_length > 0.0)
+                if (dropout.len_max > 0.0 && core::noise::unit(h) < dropouts)
                 {
-                    r.dropout = true;
-                    r.dropout_start = -0.6 + 1.2 * core::noise::unit(core::noise::hash(h));
-                    r.dropout_length =
-                        dropout_length * (0.25 + 0.75 * core::noise::unit(core::noise::hash(core::noise::hash(h))));
+                    r.dropouts = core::damage::dropout_row(dropout, static_cast<double>(r.line) + 0.5);
                 }
             }
         });
@@ -775,13 +779,13 @@ namespace functional_fx_suite::effects::vhs
                 c.y += static_cast<float>(r.crease * 0.3 * core::noise::value_2d(snow_seed, nx / size, line + 0.5));
                 chroma_keep *= static_cast<float>(1.0 - 0.6 * r.crease);
             }
-            if (r.dropout)
+            if (!r.dropouts.empty())
             {
                 // a white streak that fades along its tail
-                const double along = nx - r.dropout_start;
-                if (along >= 0.0 && along < r.dropout_length)
+                if (const double along = core::damage::dash_fraction(r.dropouts, nx * core::XY_PER_FRAME_UNIT);
+                    along >= 0.0)
                 {
-                    const double k = 1.0 - along / r.dropout_length;
+                    const double k = 1.0 - along;
                     c.y = core::color::lerp(c.y, 1.0f, static_cast<float>(0.9 * k));
                     chroma_keep *= static_cast<float>(1.0 - k);
                 }
