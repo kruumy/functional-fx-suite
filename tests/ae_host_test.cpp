@@ -373,6 +373,7 @@ namespace functional_fx_suite::tests::ae_host_test
         }
 
         std::vector<PF_ParamDef*> pointers;
+        pointers.reserve(state.params.size());
         for (PF_ParamDef& p : state.params)
         {
             pointers.push_back(&p);
