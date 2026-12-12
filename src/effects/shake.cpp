@@ -54,14 +54,6 @@ namespace functional_fx_suite::effects::shake
         tilt_wave_freq,
         tilt_phase,
         tilt_group_end,
-        depth_group,
-        parallax,
-        near_depth,
-        far_depth,
-        z_buffer_type,
-        zbuffer_use,
-        show,
-        depth_group_end,
         channels_group,
         red_amplitude,
         green_amplitude,
@@ -75,6 +67,14 @@ namespace functional_fx_suite::effects::shake
         mask_use,
         blur_mask,
         invert_mask,
+        depth_group,
+        parallax,
+        near_depth,
+        far_depth,
+        z_buffer_type,
+        zbuffer_use,
+        show,
+        depth_group_end,
         count
     };
 
@@ -146,14 +146,6 @@ namespace functional_fx_suite::effects::shake
         param::scalar(39, "tilt_wave_freq", "Tilt Wave Freq").value(0.5).range(0, UNBOUNDED).slider(0, 2),
         param::scalar(40, "tilt_phase", "Tilt Phase").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
         param::group_end(41, "tilt_shake_end"),
-        param::group(55, "depth_parallax", "Depth Parallax"),
-        param::scalar(56, "parallax", "Parallax").value(1).range(0, UNBOUNDED).slider(0, 2),
-        param::scalar(57, "near_depth", "Near Depth").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(58, "far_depth", "Far Depth").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::choice(59, "z_buffer_type", "Z Buffer Type", "Black is Near|White is Near").value(1),
-        param::choice(60, "zbuffer_use", "ZBuffer Use", "Luma|Alpha"),
-        param::choice(61, "show", "Show", "Result|Depth"),
-        param::group_end(62, "depth_parallax_end"),
         param::group(42, "channels", "Channels"),
         param::scalar(43, "red_amplitude", "Red Amplitude").value(1).range(0, UNBOUNDED).slider(0, 2),
         param::scalar(44, "green_amplitude", "Green Amplitude").value(1).range(0, UNBOUNDED).slider(0, 2),
@@ -167,6 +159,14 @@ namespace functional_fx_suite::effects::shake
         param::choice(52, "mask_use", "Mask Use", "Luma|Alpha"),
         param::scalar(53, "blur_mask", "Blur Mask").value(0.05).range(0, UNBOUNDED).slider(0, 2),
         param::toggle(54, "invert_mask", "Invert Mask"),
+        param::group(55, "depth_parallax", "Depth Parallax"),
+        param::scalar(56, "parallax", "Parallax").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(57, "near_depth", "Near Depth").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(58, "far_depth", "Far Depth").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::choice(59, "z_buffer_type", "Z Buffer Type", "Black is Near|White is Near").value(1),
+        param::choice(60, "zbuffer_use", "ZBuffer Use", "Luma|Alpha"),
+        param::choice(61, "show", "Show", "Result|Depth"),
+        param::group_end(62, "depth_parallax_end"),
     };
 
     struct axis
@@ -381,11 +381,23 @@ namespace functional_fx_suite::effects::shake
             return 1.0 - (parallax * t);
         }
 
-        // the remapped depth at continuous pixel position (x, y); an empty range is a hard cut at Near Depth
+        // the remapped depth at continuous pixel position (x, y). Without Wrap the depth map's edge pixels extend
+        // outward, so a spot past the frame takes the depth of the edge it left rather than reading as nearest. Far
+        // Depth below Near Depth reverses the range; an empty range is a hard cut at Near Depth
         [[nodiscard]] double at(double x, double y) const
         {
-            const double d = core::sample::bilinear(z.view(), x, y, mode)[0];
-            return span > 0.0 ? std::clamp((d - near) / span, 0.0, 1.0) : (d >= near ? 1.0 : 0.0);
+            const core::image& img = z.view();
+            if (mode == core::sample::wrap::none)
+            {
+                x = std::clamp(x, img.bounds.x0 + 0.5, img.bounds.x1 - 0.5);
+                y = std::clamp(y, img.bounds.y0 + 0.5, img.bounds.y1 - 0.5);
+            }
+            return remap(core::sample::bilinear(img, x, y, mode)[0]);
+        }
+
+        [[nodiscard]] double remap(double d) const
+        {
+            return span != 0.0 ? std::clamp((d - near) / span, 0.0, 1.0) : (d >= near ? 1.0 : 0.0);
         }
     };
 
@@ -469,9 +481,12 @@ namespace functional_fx_suite::effects::shake
             return p0;
         }
         const auto p1 = at(1.0);
+        // one-pixel steps up to 64; motion blur averages many samples, so each gets fewer, down to 8
         constexpr int MAX_STEPS = 64;
+        constexpr int MIN_BLUR_STEPS = 8;
+        const int max_steps = std::max(MIN_BLUR_STEPS, MAX_STEPS / ps.samples);
         const int steps =
-            std::clamp(static_cast<int>(std::ceil(std::hypot(p1[0] - p0[0], p1[1] - p0[1]))), 1, MAX_STEPS);
+            std::clamp(static_cast<int>(std::ceil(std::hypot(p1[0] - p0[0], p1[1] - p0[1]))), 1, max_steps);
         // miss > 0 while the spot read for depth t holds something farther than t
         double t_prev = 0.0;
         double miss_prev = z.at(p0[0], p0[1]);
@@ -532,24 +547,22 @@ namespace functional_fx_suite::effects::shake
         const auto mode = static_cast<core::sample::wrap>(v.choice(p::wrap));
 
         depth_field z;
-        if (args.background != nullptr)
+        const bool show_depth = v.choice(p::show) == 1;
+        if (args.background != nullptr || show_depth)
         {
             z.z = core::zdepth::depth(args, v.choice(p::z_buffer_type) == 1, v.choice(p::zbuffer_use) == 1);
             z.near = v.scalar(p::near_depth);
             z.span = v.scalar(p::far_depth) - z.near;
-            z.parallax = v.scalar(p::parallax);
+            z.parallax = args.background != nullptr ? v.scalar(p::parallax) : 0.0;
             z.mode = mode;
         }
-        if (v.choice(p::show) == 1)
+        if (show_depth)
         {
-            const core::buffer shown =
-                z.z.view_if_set() != nullptr
-                    ? std::move(z.z)
-                    : core::zdepth::depth(args, v.choice(p::z_buffer_type) == 1, v.choice(p::zbuffer_use) == 1);
-            const core::image& d = shown.view();
+            // the depth as the parallax reads it, after Near Depth and Far Depth
+            const core::image& d = z.z.view();
             core::parallel::for_pixels(args.dst.bounds, [&](int x, int y) {
                 float* o = args.dst.at(x, y);
-                std::fill_n(o, 3, d.bounds.contains(x, y) ? *d.at(x, y) : 0.0f);
+                std::fill_n(o, 3, d.bounds.contains(x, y) ? static_cast<float>(z.remap(*d.at(x, y))) : 0.0f);
                 o[3] = 1.0f;
             });
             return;

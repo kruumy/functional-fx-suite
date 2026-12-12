@@ -499,11 +499,12 @@ namespace functional_fx_suite::tests::effects_test
             {
                 row_moved = row_moved || std::abs(over.out.view().at(x, 47)[0] - bright.view().at(x, 47)[0]) > 0.1f;
             }
-            check(row_moved && std::abs(over.sum_diff) < 1e-1, "f_pixelsort sorts overbright pixels by default");
+            check(row_moved && std::abs(over.sum_diff) < 1e-1,
+                  "f_pixelsort sorts overbright pixels by default");
             check(run("f_pixelsort", src.view(), hard([](const core::effect& fx, core::param_values& v) {
-                          set(fx, v, "sort_direction", 0.0);
-                          set(fx, v, "threshold", -1.0);
-                      })).max_diff < 1e-6,
+                      set(fx, v, "sort_direction", 0.0);
+                      set(fx, v, "threshold", -1.0);
+                  })).max_diff < 1e-6,
                   "f_pixelsort sorting outside a range holding everything is identity");
             const auto low_half = [](double group_by) {
                 return [group_by](const core::effect& fx, core::param_values& v) {
@@ -2143,6 +2144,18 @@ namespace functional_fx_suite::tests::effects_test
         check(shown.view().at(10, 10)[0] == 0.0f && shown.view().at(50, 10)[0] == 1.0f &&
                   shown.view().at(50, 10)[3] == 1.0f,
               "f_shake Show Depth shows the depth map");
+        const core::buffer ranged = shaken(&depth.view(), [&](core::param_values& v) {
+            set(fx, v, "show", 1.0);
+            set(fx, v, "near_depth", 1.0);
+            set(fx, v, "far_depth", 0.0);
+        });
+        check(ranged.view().at(10, 10)[0] == 1.0f && ranged.view().at(50, 10)[0] == 0.0f,
+              "f_shake Show Depth shows the depth after Near Depth and Far Depth, which may run backwards");
+        // everything far: nothing moves, even where the near surface would read past the frame edge
+        core::buffer far(depth.view().bounds, 4);
+        std::fill_n(far.view().data, W * H * 4, 1.0f);
+        check(same(shaken(&far.view(), [&](core::param_values& v) { set(fx, v, "wrap", 0.0); }), src, 0, W),
+              "f_shake reads depth past the frame edge as the edge's depth");
         const core::buffer busy = shaken(&depth.view(), [&](core::param_values& v) {
             set(fx, v, "red_phase", 0.05);
             set(fx, v, "motion_blur", 1.0);
