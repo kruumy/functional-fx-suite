@@ -588,9 +588,9 @@ namespace functional_fx_suite::tests::effects_test
 
         // Brights Noise alone, in every row of a frame that is all brights
         {
-            const auto brights = [&](const core::image& frame, double saturation, bool invert) {
+            const auto brights = [&](const core::image& frame, double saturation, bool invert, double contrast = 0.0) {
                 return run("f_digitaldamage", frame,
-                           [saturation, invert](const core::effect& fx, core::param_values& v) {
+                           [saturation, invert, contrast](const core::effect& fx, core::param_values& v) {
                                for (const char* stage : {"shift", "pixelate", "block_noise", "invert"})
                                {
                                    set(fx, v, stage, 0.0);
@@ -599,6 +599,7 @@ namespace functional_fx_suite::tests::effects_test
                                set(fx, v, "brights_band_threshold", -1.0);
                                set(fx, v, "brights_saturation", saturation);
                                set(fx, v, "brights_invert", invert ? 1.0 : 0.0);
+                               set(fx, v, "brights_contrast", contrast);
                            });
             };
             // largest |f(a, b)| over the pixels of two outputs
@@ -642,6 +643,21 @@ namespace functional_fx_suite::tests::effects_test
                       std::format("f_digitaldamage Brights Invert at Saturation {} inverts the noise color only",
                                   saturation));
             }
+            // full contrast leaves only 0 and 1, and gray noise is then only black or white
+            for (const double saturation : {0.0, 1.0})
+            {
+                const run_result r = brights(white.view(), saturation, false, 1.0);
+                const double between = worst(r, r, [](const float* p, const float*) {
+                    return std::max(
+                        {std::min(p[0], 1.0f - p[0]), std::min(p[1], 1.0f - p[1]), std::min(p[2], 1.0f - p[2])});
+                });
+                check(
+                    r.max_diff > 0.1 && between == 0.0,
+                    std::format("f_digitaldamage Brights Contrast 1 at Saturation {} leaves only 0 and 1", saturation));
+            }
+            check(worst(brights(white.view(), 0.0, false, 1.0), brights(white.view(), 0.0, false, 1.0), gray_error) ==
+                      0.0,
+                  "f_digitaldamage Brights Contrast 1 at Saturation 0 is black or white");
             // oversaturated, inverted noise over a premultiplied 0.7 alpha white stays in 0..alpha
             const core::buffer faded = solid(src.view().bounds, 0.7f);
             for (const double saturation : {3.0, -2.0})

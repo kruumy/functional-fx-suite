@@ -33,6 +33,7 @@ namespace functional_fx_suite::effects::digitaldamage
         brights_always,
         brights_saturation,
         brights_invert,
+        brights_contrast,
         brights_noise_details_end,
         pixelate,
         pixelate_details,
@@ -99,6 +100,7 @@ namespace functional_fx_suite::effects::digitaldamage
             .range(-UNBOUNDED, UNBOUNDED)
             .slider(0, 2),
         param::toggle(52, "brights_invert", "Brights Invert"),
+        param::scalar(53, "brights_contrast", "Brights Contrast").value(0).range(-UNBOUNDED, 1).slider(0, 1),
         param::group_end(19, "brights_noise_details_end"),
         param::toggle(20, "pixelate", "Pixelate").value(1),
         param::group(21, "pixelate_details", "Pixelate Details"),
@@ -281,6 +283,7 @@ namespace functional_fx_suite::effects::digitaldamage
         const std::uint32_t band_seed = core::noise::seed_bits(time_seed);
         const auto brights_saturation = v.scalar_f(p::brights_saturation);
         const bool brights_invert = v.toggle(p::brights_invert);
+        const auto brights_contrast = v.scalar_f(p::brights_contrast);
         core::buffer stage(src.bounds, 4);
         const core::image& st = stage.view();
         core::parallel::for_range(src.bounds.y0, src.bounds.y1, [&](int y_begin, int y_end) {
@@ -318,6 +321,15 @@ namespace functional_fx_suite::effects::digitaldamage
                         {
                             noise = core::color::sat_scale(noise, brights_saturation);
                             std::ranges::transform(noise, noise.begin(), [](float c) { return std::max(c, 0.0f); });
+                        }
+                        // Contrast pushes each channel away from 0.5 into 0..1; at 1 it is a hard step to 0 or 1
+                        if (brights_contrast != 0.0f)
+                        {
+                            std::ranges::transform(noise, noise.begin(), [brights_contrast](float c) {
+                                return brights_contrast >= 1.0f
+                                           ? (c > 0.5f ? 1.0f : 0.0f)
+                                           : std::clamp(0.5f + (c - 0.5f) / (1.0f - brights_contrast), 0.0f, 1.0f);
+                            });
                         }
                         // inverted against the pixel's alpha so the result stays premultiplied
                         if (brights_invert)
