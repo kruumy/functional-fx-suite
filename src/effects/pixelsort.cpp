@@ -119,7 +119,10 @@ namespace functional_fx_suite::effects::pixelsort
                       "Sort Type|Monochrome|Average|Minimum|Maximum|Red|Green|Blue|Hue|Saturation|Brightness|Alpha|"
                       "Lightness"),
         param::scalar(15, "threshold", "Threshold Low").value(0.3).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(28, "threshold_high", "Threshold High").value(UNBOUNDED).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(28, "threshold_high", "Threshold High")
+            .value(UNBOUNDED)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 1),
         // order kept from the old Sort Below|Sort Above popup so saved projects keep their meaning
         param::choice(16, "sort_direction", "Sort Direction", "Sort Outside Range|Sort Inside Range").value(1),
         param::scalar(29, "edge_threshold", "Edge Threshold").value(1).range(0, UNBOUNDED).slider(0, 1),

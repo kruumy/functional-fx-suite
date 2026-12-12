@@ -130,6 +130,14 @@ if(FFX_BUILD_TESTS)
     add_executable(effects_test tests/effects_test.cpp)
     target_link_libraries(effects_test PRIVATE ${PROJECT_NAME})
     add_test(NAME effects_test COMMAND effects_test)
+    if(APPLE)
+        # std::format of floats needs to_chars, which Apple's libc++ only ships from macOS 13.3;
+        # these never ship, so raise their minimum and leave the plugins at CMAKE_OSX_DEPLOYMENT_TARGET
+        foreach(target fxrender effects_test)
+            target_compile_options(${target} PRIVATE -mmacosx-version-min=13.3)
+            target_link_options(${target} PRIVATE -mmacosx-version-min=13.3)
+        endforeach()
+    endif()
 endif()
 
 # ffx_add_host_test(<host> <system include dirs...>) runs tests/<host>_host_test.cpp on every f_<effect>_<host> plugin

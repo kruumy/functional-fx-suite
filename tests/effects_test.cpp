@@ -499,12 +499,11 @@ namespace functional_fx_suite::tests::effects_test
             {
                 row_moved = row_moved || std::abs(over.out.view().at(x, 47)[0] - bright.view().at(x, 47)[0]) > 0.1f;
             }
-            check(row_moved && std::abs(over.sum_diff) < 1e-1,
-                  "f_pixelsort sorts overbright pixels by default");
+            check(row_moved && std::abs(over.sum_diff) < 1e-1, "f_pixelsort sorts overbright pixels by default");
             check(run("f_pixelsort", src.view(), hard([](const core::effect& fx, core::param_values& v) {
-                      set(fx, v, "sort_direction", 0.0);
-                      set(fx, v, "threshold", -1.0);
-                  })).max_diff < 1e-6,
+                          set(fx, v, "sort_direction", 0.0);
+                          set(fx, v, "threshold", -1.0);
+                      })).max_diff < 1e-6,
                   "f_pixelsort sorting outside a range holding everything is identity");
             const auto low_half = [](double group_by) {
                 return [group_by](const core::effect& fx, core::param_values& v) {

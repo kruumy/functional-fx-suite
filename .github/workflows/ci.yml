@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      # .clang-format uses options that need clang-format 21 or newer; pin it so output doesn't drift
+      - name: Install clang-format
+        run: pipx install clang-format==21.1.8
+      - name: Check formatting
+        run: |
+          clang-format --version
+          git ls-files '*.cpp' '*.hpp' '*.h' | xargs clang-format --dry-run --Werror
+
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # matches the dev setup in CMakePresets.json; also runs the in-process OFX host test
+          - name: Windows (clang-cl)
+            os: windows-2022
+            ofx_arch: Win64
+          - name: Linux (gcc)
+            os: ubuntu-24.04
+            ofx_arch: Linux-x86-64
+          - name: macOS (universal)
+            os: macos-15
+            ofx_arch: MacOS
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Ninja
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then brew install ninja; else sudo apt-get update && sudo apt-get install -y ninja-build; fi
+
+      # the After Effects SDK can't be redistributed, so CI builds the OFX plugins and tests only
+      - name: Configure
+        shell: bash
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            extra+=(-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl)
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFFX_BUILD_AE=OFF "${extra[@]}"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Upload OFX bundles
+        uses: actions/upload-artifact@v6
+        with:
+          name: ofx-${{ matrix.ofx_arch }}
+          path: build/ofx/
+          if-no-files-found: error
+          retention-days: 14
