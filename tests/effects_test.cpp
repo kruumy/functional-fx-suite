@@ -605,6 +605,21 @@ namespace functional_fx_suite::tests::effects_test
                                    [](const core::effect& fx, core::param_values& v) { set(fx, v, "turn_off", 1.0); });
         check(off.out.view().at(32, 24)[0] == 0.0f && off.out.view().at(3, 3)[1] == 0.0f,
               "f_tvdamage fully turned off is black");
+        // Band Frequency 0 has no bands; it used to divide by zero and turn every row into NaN
+        for (const double ff : {0.0, 1.0})
+        {
+            const run_result zero = run("f_tvdamage", src.view(), [ff](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "band_frequency", 0.0);
+                set(fx, v, "fast_forward_amount", ff);
+            });
+            check(std::isfinite(zero.sum_diff) &&
+                      zero.sum_diff == run("f_tvdamage", src.view(),
+                                           [](const core::effect& fx, core::param_values& v) {
+                                               set(fx, v, "fast_forward_amount", 0.0);
+                                           })
+                                           .sum_diff,
+                  std::format("f_tvdamage Band Frequency 0 with Fast Forward {} draws no bands", ff));
+        }
 
         check(run("f_filmdamage", src.view(),
                   [](const core::effect& fx, core::param_values& v) {

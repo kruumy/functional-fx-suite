@@ -62,15 +62,11 @@ namespace functional_fx_suite::effects::jpegdamage
         param::scalar(12, "affect_chroma", "Affect Chroma").value(0.5).range(-UNBOUNDED, UNBOUNDED).slider(0, 10),
         param::group_end(13, "frequency_end"),
         param::group(14, "errors", "Errors"),
-        param::scalar(15, "error_rate", "Error Rate").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(16, "err_block_density", "Err Block Density").value(0.75).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(15, "error_rate", "Error Rate").value(0).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(16, "err_block_density", "Err Block Density").value(0.75).range(0, 1).slider(0, 1),
         param::scalar(17, "error_amp", "Error Amp").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
-        param::scalar(18, "error_coherence", "Error Coherence").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
-        param::scalar(19, "jitter_frames", "Jitter Frames")
-            .value(1)
-            .range(-UNBOUNDED, UNBOUNDED)
-            .slider(0, 30)
-            .digits(0),
+        param::scalar(18, "error_coherence", "Error Coherence").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(19, "jitter_frames", "Jitter Frames").value(1).range(0, UNBOUNDED).slider(0, 30).digits(0),
         param::scalar(20, "rand_seed", "Rand Seed").value(0.123).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::group_end(21, "errors_end"),
         param::scalar(22, "scale_lights", "Scale Lights").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),

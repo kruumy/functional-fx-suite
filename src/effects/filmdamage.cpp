@@ -146,13 +146,10 @@ namespace functional_fx_suite::effects::filmdamage
         param::scalar(5, "grain_amp_blue", "Grain Amp Blue").value(1.6).range(-UNBOUNDED, UNBOUNDED).slider(0, 3.2),
         param::scalar(6, "grain_amp_darks", "Grain Amp Darks").value(0.2).range(-UNBOUNDED, 2).slider(0, 2),
         param::scalar(7, "grain_amp_brights", "Grain Amp Brights").value(0).range(-UNBOUNDED, 2).slider(0, 2),
-        param::scalar(8, "grain_blur", "Grain Blur").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 0.2),
-        param::scalar(9, "grain_blur_red", "Grain Blur Red").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
-        param::scalar(10, "grain_blur_green", "Grain Blur Green")
-            .value(0.9)
-            .range(-UNBOUNDED, UNBOUNDED)
-            .slider(0, 1.8),
-        param::scalar(11, "grain_blur_blue", "Grain Blur Blue").value(1.2).range(-UNBOUNDED, UNBOUNDED).slider(0, 2.4),
+        param::scalar(8, "grain_blur", "Grain Blur").value(0).range(0, UNBOUNDED).slider(0, 0.2),
+        param::scalar(9, "grain_blur_red", "Grain Blur Red").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(10, "grain_blur_green", "Grain Blur Green").value(0.9).range(0, UNBOUNDED).slider(0, 1.8),
+        param::scalar(11, "grain_blur_blue", "Grain Blur Blue").value(1.2).range(0, UNBOUNDED).slider(0, 2.4),
         param::toggle(12, "grain_mono", "Grain Mono"),
         param::choice(13, "grain_hold", "Grain Hold",
                       "Field|Frame|3:2 Pulldown at 0|3:2 Pulldown at 1|3:2 Pulldown at 2|3:2 Pulldown at 3|"
@@ -206,7 +203,7 @@ namespace functional_fx_suite::effects::filmdamage
         param::color(47, "dust_color1", "Dust Color1").value({0, 0, 0}),
         param::color(48, "dust_color2", "Dust Color2").value({0, 0, 0}),
         param::group_end(49, "dust_details_end"),
-        param::scalar(50, "hairs", "Hairs").value(2).range(-UNBOUNDED, UNBOUNDED).slider(0, 50),
+        param::scalar(50, "hairs", "Hairs").value(2).range(0, UNBOUNDED).slider(0, 50),
         param::group(51, "hair_details", "Hair Details"),
         param::scalar(52, "hair_persistence", "Hair Persistence").value(3).range(0.1, UNBOUNDED).slider(0.1, 6),
         param::scalar(53, "hair_wiggle_amp", "Hair Wiggle Amp").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
@@ -216,28 +213,22 @@ namespace functional_fx_suite::effects::filmdamage
         param::scalar(57, "vary_hair_size", "Vary Hair Size").value(1).range(0, UNBOUNDED).slider(0, 2),
         param::color(58, "hair_color", "Hair Color").value({0, 0, 0}),
         param::group_end(59, "hair_details_end"),
-        param::scalar(60, "scratches", "Scratches").value(5).range(-UNBOUNDED, UNBOUNDED).slider(0, 500).digits(0),
+        param::scalar(60, "scratches", "Scratches").value(5).range(0, UNBOUNDED).slider(0, 500).digits(0),
         param::group(61, "scratches_details", "Scratches Details"),
         param::scalar(62, "black_scratches", "Black Scratches").value(1).range(0, 1),
         param::scalar(63, "white_scratches", "White Scratches").value(0.1).range(0, 1),
-        param::scalar(64, "black_scratch_length", "Black Scratch Length")
-            .value(10)
-            .range(-UNBOUNDED, UNBOUNDED)
-            .slider(0, 20),
-        param::scalar(65, "white_scratch_length", "White Scratch Length")
-            .value(2)
-            .range(-UNBOUNDED, UNBOUNDED)
-            .slider(0, 4),
-        param::scalar(66, "scratch_width", "Scratch Width").value(0.15).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(64, "black_scratch_length", "Black Scratch Length").value(10).range(1, UNBOUNDED).slider(1, 20),
+        param::scalar(65, "white_scratch_length", "White Scratch Length").value(2).range(1, UNBOUNDED).slider(1, 4),
+        param::scalar(66, "scratch_width", "Scratch Width").value(0.15).range(0, UNBOUNDED).slider(0, 1),
         param::scalar(67, "vary_scratches_width", "Vary Scratches Width").value(1).range(-UNBOUNDED, 1).slider(0, 1),
-        param::scalar(68, "scratches_taper", "Scratches Taper").value(0.1).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(68, "scratches_taper", "Scratches Taper").value(0.1).range(0, 1).slider(0, 1),
         param::scalar(69, "scratch_opacity", "Scratch Opacity").value(1).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(70, "scratch_roughness", "Scratch Roughness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(71, "scratch_rough_freq", "Scratch Rough Freq")
             .value(150)
             .range(0.01, UNBOUNDED)
             .slider(0.01, 300),
-        param::scalar(72, "gaps", "Gaps").value(0.28).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(72, "gaps", "Gaps").value(0.28).range(0, 1).slider(0, 1),
         param::scalar(73, "gaps_freq", "Gaps Freq").value(120).range(-UNBOUNDED, UNBOUNDED).slider(0, 300),
         param::scalar(74, "scratch_area_center", "Scratch Area Center")
             .value(0)
@@ -255,7 +246,7 @@ namespace functional_fx_suite::effects::filmdamage
         param::scalar(81, "shake_frequency", "Shake Frequency").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 5),
         param::scalar(82, "shake_jumpiness", "Shake Jumpiness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(83, "shake_random", "Shake Random").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(84, "shake_always", "Shake Always").value(0.5).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(84, "shake_always", "Shake Always").value(0.5).range(0, 1).slider(0, 1),
         param::scalar(85, "interframe_border_height", "Interframe Border Height")
             .value(0.1)
             .range(-UNBOUNDED, UNBOUNDED)
