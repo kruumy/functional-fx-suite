@@ -652,12 +652,14 @@ namespace functional_fx_suite::tests::effects_test
                         {std::min(p[0], 1.0f - p[0]), std::min(p[1], 1.0f - p[1]), std::min(p[2], 1.0f - p[2])});
                 });
                 check(
-                    r.max_diff > 0.1 && between == 0.0,
+                    r.max_diff > 0.1 && between == 0.0 && (saturation != 0.0 || worst(r, r, gray_error) == 0.0),
                     std::format("f_digitaldamage Brights Contrast 1 at Saturation {} leaves only 0 and 1", saturation));
             }
-            check(worst(brights(white.view(), 0.0, false, 1.0), brights(white.view(), 0.0, false, 1.0), gray_error) ==
-                      0.0,
-                  "f_digitaldamage Brights Contrast 1 at Saturation 0 is black or white");
+            check(worst(rainbow, brights(white.view(), 1.0, false, 1e-6),
+                        [](const float* p, const float* q) {
+                            return std::max({std::abs(p[0] - q[0]), std::abs(p[1] - q[1]), std::abs(p[2] - q[2])});
+                        }) < 1e-4,
+                  "f_digitaldamage Brights Contrast is continuous at its default");
             // oversaturated, inverted noise over a premultiplied 0.7 alpha white stays in 0..alpha
             const core::buffer faded = solid(src.view().bounds, 0.7f);
             for (const double saturation : {3.0, -2.0})
@@ -668,6 +670,18 @@ namespace functional_fx_suite::tests::effects_test
                 });
                 check(r.max_diff > 0.1 && outside == 0.0,
                       std::format("f_digitaldamage Brights Invert at Saturation {} stays premultiplied", saturation));
+            }
+            // full contrast over the 0.7 alpha white snaps to 0 or alpha, with or without Invert
+            for (const bool invert : {false, true})
+            {
+                const run_result r = brights(faded.view(), 0.0, invert, 1.0);
+                const double off = worst(r, r, [](const float* p, const float*) {
+                    return std::max({std::min(p[0], p[3] - p[0]), std::min(p[1], p[3] - p[1]),
+                                     std::min(p[2], p[3] - p[2]), std::abs(p[3] - 0.7f)});
+                });
+                check(r.max_diff > 0.1 && off == 0.0,
+                      std::format("f_digitaldamage Brights Contrast 1 {} snaps to 0 or alpha",
+                                  invert ? "with Invert" : "without Invert"));
             }
         }
 

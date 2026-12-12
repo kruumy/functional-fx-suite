@@ -322,13 +322,16 @@ namespace functional_fx_suite::effects::digitaldamage
                             noise = core::color::sat_scale(noise, brights_saturation);
                             std::ranges::transform(noise, noise.begin(), [](float c) { return std::max(c, 0.0f); });
                         }
-                        // Contrast pushes each channel away from 0.5 into 0..1; at 1 it is a hard step to 0 or 1
+                        // Contrast pushes each channel away from half the alpha into 0..alpha, so the result stays
+                        // premultiplied; at 1 it is a hard step to 0 or alpha
                         if (brights_contrast != 0.0f)
                         {
-                            std::ranges::transform(noise, noise.begin(), [brights_contrast](float c) {
+                            const float a = d[3];
+                            const float pivot = 0.5f * a;
+                            std::ranges::transform(noise, noise.begin(), [brights_contrast, a, pivot](float c) {
                                 return brights_contrast >= 1.0f
-                                           ? (c > 0.5f ? 1.0f : 0.0f)
-                                           : std::clamp(0.5f + (c - 0.5f) / (1.0f - brights_contrast), 0.0f, 1.0f);
+                                           ? (c >= pivot ? a : 0.0f)
+                                           : std::clamp(pivot + (c - pivot) / (1.0f - brights_contrast), 0.0f, a);
                             });
                         }
                         // inverted against the pixel's alpha so the result stays premultiplied
