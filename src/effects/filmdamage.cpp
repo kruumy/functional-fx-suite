@@ -139,7 +139,7 @@ namespace functional_fx_suite::effects::filmdamage
     static constexpr double UNBOUNDED = 1e6;
 
     static constexpr std::array<param, static_cast<std::size_t>(p::count)> PARAMS{
-        param::scalar(1, "grain_amp", "Grain Amp").value(0.1).range(0, 2).slider(0, 1),
+        param::scalar(1, "grain_amp", "Grain Amp").value(0.1).range(-UNBOUNDED, 2).slider(0, 1),
         param::group(2, "grain_details", "Grain Details"),
         param::scalar(3, "grain_amp_red", "Grain Amp Red").value(0.9).range(-UNBOUNDED, UNBOUNDED).slider(0, 1.8),
         param::scalar(4, "grain_amp_green", "Grain Amp Green").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
@@ -163,39 +163,51 @@ namespace functional_fx_suite::effects::filmdamage
         param::color(19, "tint_lights", "Tint Lights").value({1, 1, 1}),
         param::color(20, "tint_darks", "Tint Darks").value({0, 0, 0}),
         param::group_end(21, "color_correct_end"),
-        param::scalar(22, "stain_density", "Stain Density").value(0.2).range(0, UNBOUNDED).slider(0, 20),
+        param::scalar(22, "stain_density", "Stain Density").value(0.2).range(-UNBOUNDED, UNBOUNDED).slider(0, 20),
         param::group(23, "stains_details", "Stains Details"),
         param::scalar(24, "vary_stain_density", "Vary Stain Density").value(0.2).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(25, "stain_print", "Stain Print").value(1).range(0, 1).slider(0, 1),
-        param::scalar(26, "stain_negative", "Stain Negative").value(0).range(0, 1).slider(0, 1),
-        param::scalar(27, "stain_size", "Stain Size").value(1).range(0, UNBOUNDED).slider(0, 2),
-        param::scalar(28, "vary_stain_size", "Vary Stain Size").value(0.5).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(29, "stain_opacity", "Stain Opacity").value(0.5).range(0, 1).slider(0, 1),
-        param::scalar(30, "vary_stain_opacity", "Vary Stain Opacity").value(0.5).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(31, "vary_stain_brightness", "Vary Stain Brightness").value(0).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(32, "vary_stain_color", "Vary Stain Color").value(0).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(25, "stain_print", "Stain Print").value(1).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(26, "stain_negative", "Stain Negative").value(0).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(27, "stain_size", "Stain Size").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
+        param::scalar(28, "vary_stain_size", "Vary Stain Size").value(0.5).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(29, "stain_opacity", "Stain Opacity").value(0.5).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(30, "vary_stain_opacity", "Vary Stain Opacity")
+            .value(0.5)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 1),
+        param::scalar(31, "vary_stain_brightness", "Vary Stain Brightness")
+            .value(0)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 1),
+        param::scalar(32, "vary_stain_color", "Vary Stain Color").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::color(33, "stain_color1", "Stain Color1").value({0, 0, 0}),
         param::color(34, "stain_color2", "Stain Color2").value({0.25, 0.125, 0}),
         param::group_end(35, "stains_details_end"),
-        param::scalar(36, "dust_density", "Dust Density").value(30).range(0, UNBOUNDED).slider(0, 200),
+        param::scalar(36, "dust_density", "Dust Density").value(30).range(-UNBOUNDED, UNBOUNDED).slider(0, 200),
         param::group(37, "dust_details", "Dust Details"),
         param::scalar(38, "vary_dust_density", "Vary Dust Density").value(0.2).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(39, "dust_on_print", "Dust On Print").value(1).range(0, 1).slider(0, 1),
-        param::scalar(40, "dust_on_negative", "Dust On Negative").value(0).range(0, 1).slider(0, 1),
+        param::scalar(39, "dust_on_print", "Dust On Print").value(1).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(40, "dust_on_negative", "Dust On Negative").value(0).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(41, "dust_size", "Dust Size").value(1).range(0, UNBOUNDED).slider(0, 2),
-        param::scalar(42, "vary_dust_size", "Vary Dust Size").value(0.5).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(43, "dust_opacity", "Dust Opacity").value(0.8).range(0, 1).slider(0, 1),
-        param::scalar(44, "vary_dust_opacity", "Vary Dust Opacity").value(0.5).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(45, "vary_dust_brightness", "Vary Dust Brightness").value(0).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(46, "vary_dust_color", "Vary Dust Color").value(0).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(42, "vary_dust_size", "Vary Dust Size").value(0.5).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(43, "dust_opacity", "Dust Opacity").value(0.8).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(44, "vary_dust_opacity", "Vary Dust Opacity")
+            .value(0.5)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 1),
+        param::scalar(45, "vary_dust_brightness", "Vary Dust Brightness")
+            .value(0)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 1),
+        param::scalar(46, "vary_dust_color", "Vary Dust Color").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::color(47, "dust_color1", "Dust Color1").value({0, 0, 0}),
         param::color(48, "dust_color2", "Dust Color2").value({0, 0, 0}),
         param::group_end(49, "dust_details_end"),
         param::scalar(50, "hairs", "Hairs").value(2).range(0, UNBOUNDED).slider(0, 50),
         param::group(51, "hair_details", "Hair Details"),
         param::scalar(52, "hair_persistence", "Hair Persistence").value(3).range(0.1, UNBOUNDED).slider(0.1, 6),
-        param::scalar(53, "hair_wiggle_amp", "Hair Wiggle Amp").value(0.1).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(54, "hair_wiggle_freq", "Hair Wiggle Freq").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(53, "hair_wiggle_amp", "Hair Wiggle Amp").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(54, "hair_wiggle_freq", "Hair Wiggle Freq").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(55, "hair_opacity", "Hair Opacity").value(1).range(0, 1),
         param::scalar(56, "hair_size", "Hair Size").value(1).range(0, UNBOUNDED).slider(0, 2),
         param::scalar(57, "vary_hair_size", "Vary Hair Size").value(1).range(0, UNBOUNDED).slider(0, 2),
@@ -211,30 +223,33 @@ namespace functional_fx_suite::effects::filmdamage
         param::scalar(67, "vary_scratches_width", "Vary Scratches Width").value(1).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(68, "scratches_taper", "Scratches Taper").value(0.1).range(0, 1).slider(0, 1),
         param::scalar(69, "scratch_opacity", "Scratch Opacity").value(1).range(-UNBOUNDED, 1).slider(0, 1),
-        param::scalar(70, "scratch_roughness", "Scratch Roughness").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(70, "scratch_roughness", "Scratch Roughness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(71, "scratch_rough_freq", "Scratch Rough Freq")
             .value(150)
             .range(0.01, UNBOUNDED)
             .slider(0.01, 300),
         param::scalar(72, "gaps", "Gaps").value(0.28).range(0, 1).slider(0, 1),
-        param::scalar(73, "gaps_freq", "Gaps Freq").value(120).range(0, UNBOUNDED).slider(0, 300),
+        param::scalar(73, "gaps_freq", "Gaps Freq").value(120).range(-UNBOUNDED, UNBOUNDED).slider(0, 300),
         param::scalar(74, "scratch_area_center", "Scratch Area Center")
             .value(0)
             .range(-UNBOUNDED, UNBOUNDED)
             .slider(-2, 2),
-        param::scalar(75, "scratch_area_width", "Scratch Area Width").value(1).range(0, UNBOUNDED).slider(0, 2),
-        param::scalar(76, "weave_amount", "Weave Amount").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(75, "scratch_area_width", "Scratch Area Width")
+            .value(1)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 2),
+        param::scalar(76, "weave_amount", "Weave Amount").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(77, "weave_frequency", "Weave Frequency").value(0.1).range(0.01, UNBOUNDED).slider(0.01, 10),
         param::group_end(78, "scratches_details_end"),
         param::scalar(79, "shake_amplitude", "Shake Amplitude").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::group(80, "shake_details", "Shake Details"),
         param::scalar(81, "shake_frequency", "Shake Frequency").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 5),
         param::scalar(82, "shake_jumpiness", "Shake Jumpiness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
-        param::scalar(83, "shake_random", "Shake Random").value(0.1).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(83, "shake_random", "Shake Random").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(84, "shake_always", "Shake Always").value(0.5).range(0, 1).slider(0, 1),
         param::scalar(85, "interframe_border_height", "Interframe Border Height")
             .value(0.1)
-            .range(0, UNBOUNDED)
+            .range(-UNBOUNDED, UNBOUNDED)
             .slider(0, 1),
         param::scalar(86, "shake_time_offset", "Shake Time Offset").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(87, "shake_motion_blur", "Shake Motion Blur")
@@ -247,7 +262,7 @@ namespace functional_fx_suite::effects::filmdamage
         param::scalar(91, "vignette_radius", "Vignette Radius").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(92, "vignette_edge_softness", "Vignette Edge Softness")
             .value(0.5)
-            .range(0, UNBOUNDED)
+            .range(-UNBOUNDED, UNBOUNDED)
             .slider(0, 1),
         param::scalar(93, "vignette_rel_height", "Vignette Rel Height")
             .value(0.75)
@@ -256,17 +271,29 @@ namespace functional_fx_suite::effects::filmdamage
         param::group_end(94, "vignette_details_end"),
         param::scalar(95, "flicker", "Flicker").value(0.2).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::group(96, "flicker_details", "Flicker Details"),
-        param::scalar(97, "flicker_rand_amp", "Flicker Rand Amp").value(1).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(98, "flicker_rand_freq", "Flicker Rand Freq").value(10).range(0, UNBOUNDED).slider(0, 50),
+        param::scalar(97, "flicker_rand_amp", "Flicker Rand Amp").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(98, "flicker_rand_freq", "Flicker Rand Freq")
+            .value(10)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 50),
         param::scalar(99, "flicker_wave_amp", "Flicker Wave Amp").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(100, "flicker_wave_freq", "Flicker Wave Freq").value(5).range(0, UNBOUNDED).slider(0, 50),
+        param::scalar(100, "flicker_wave_freq", "Flicker Wave Freq")
+            .value(5)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 50),
         param::group_end(101, "flicker_details_end"),
         param::scalar(102, "defocus", "Defocus").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::group(103, "defocus_details", "Defocus Details"),
-        param::scalar(104, "defocus_rand_amp", "Defocus Rand Amp").value(1).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(105, "defocus_rand_freq", "Defocus Rand Freq").value(10).range(0, UNBOUNDED).slider(0, 50),
+        param::scalar(104, "defocus_rand_amp", "Defocus Rand Amp").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(105, "defocus_rand_freq", "Defocus Rand Freq")
+            .value(10)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 50),
         param::scalar(106, "defocus_wave_amp", "Defocus Wave Amp").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(107, "defocus_wave_freq", "Defocus Wave Freq").value(5).range(0, UNBOUNDED).slider(0, 50),
+        param::scalar(107, "defocus_wave_freq", "Defocus Wave Freq")
+            .value(5)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 50),
         param::group_end(108, "defocus_details_end"),
         param::scalar(109, "seed", "Seed").value(0.123).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::toggle(110, "flip_stamps_vertically", "Flip Stamps Vertically"),

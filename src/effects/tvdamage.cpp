@@ -130,11 +130,11 @@ namespace functional_fx_suite::effects::tvdamage
     // Color and Mono share every parameter, so Style picks between them; Color Angle is in degrees
     static constexpr std::array<param, static_cast<std::size_t>(p::count)> PARAMS{
         param::choice(1, "style", "Style", "Color|Mono"),
-        param::scalar(2, "reception_master", "Reception Master").value(0.4).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(2, "reception_master", "Reception Master").value(0.4).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(3, "interference_amp", "Interference Amp").value(0.6).range(-UNBOUNDED, UNBOUNDED).slider(0, 1.2),
         param::scalar(4, "ghost_amp", "Ghost Amp").value(0.6).range(-UNBOUNDED, UNBOUNDED).slider(0, 1.2),
-        param::scalar(5, "horizontal_hold", "Horizontal Hold").value(0.5).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(6, "vertical_hold", "Vertical Hold").value(0.8).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(5, "horizontal_hold", "Horizontal Hold").value(0.5).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(6, "vertical_hold", "Vertical Hold").value(0.8).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(7, "bars_brightness", "Bars Brightness").value(0.3).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(8, "color_stripes_amplitude", "Color Stripes Amplitude")
             .value(0.2)
@@ -150,20 +150,23 @@ namespace functional_fx_suite::effects::tvdamage
             .slider(0, 1),
         param::scalar(11, "vignette_darkness", "Vignette Darkness").value(0).range(-UNBOUNDED, 1).slider(0, 1),
         param::group(12, "static_group", "Static"),
-        param::scalar(13, "static_amplitude", "Static Amplitude").value(0.8).range(0, UNBOUNDED).slider(0, 1.6),
+        param::scalar(13, "static_amplitude", "Static Amplitude")
+            .value(0.8)
+            .range(-UNBOUNDED, UNBOUNDED)
+            .slider(0, 1.6),
         param::scalar(14, "static_density", "Static Density").value(0.7).range(0.01, 1),
         param::group_end(15, "static_group_end"),
         param::group(16, "interference_details", "Interference Details"),
         param::scalar(17, "frequency", "Frequency").value(1.275).range(-UNBOUNDED, 500).slider(0, 2.55),
         param::scalar(18, "dots_speed_x", "Dots Speed X").value(100).range(-UNBOUNDED, UNBOUNDED).slider(-200, 200),
         param::scalar(19, "dots_speed_y", "Dots Speed Y").value(-10).range(-UNBOUNDED, UNBOUNDED).slider(-200, 200),
-        param::scalar(20, "jitter_amount", "Jitter Amount").value(10).range(0, 1000).slider(0, 20),
+        param::scalar(20, "jitter_amount", "Jitter Amount").value(10).range(-UNBOUNDED, 1000).slider(0, 20),
         param::group_end(21, "interference_details_end"),
         param::group(22, "ghosting_details", "Ghosting Details"),
         param::scalar(23, "num_ghosts", "Num Ghosts").value(5).range(0, 30).slider(0, 10).digits(0),
         param::scalar(24, "negative_ghosts", "Negative Ghosts").value(0.5).range(0, 1).slider(0, 1),
         param::scalar(25, "spacing", "Spacing").value(0.2).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(26, "vary_position", "Vary Position").value(0.3).range(0, 1).slider(0, 1),
+        param::scalar(26, "vary_position", "Vary Position").value(0.3).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(27, "shift", "Shift").value(0.5).range(-1, 1),
         param::scalar(28, "blur", "Blur").value(0).range(0, UNBOUNDED).slider(0, 1),
         param::group_end(29, "ghosting_details_end"),
@@ -171,13 +174,13 @@ namespace functional_fx_suite::effects::tvdamage
         param::scalar(31, "h_frequency", "H Frequency").value(1.25).range(-UNBOUNDED, UNBOUNDED).slider(0, 2.5),
         param::scalar(32, "h_time_vary", "H Time Vary").value(0.5).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(33, "h_octaves", "H Octaves").value(3).range(1, 10).digits(0),
-        param::scalar(34, "border_width", "Border Width").value(0.05).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(34, "border_width", "Border Width").value(0.05).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::group_end(35, "horiz_hold_details_end"),
         param::group(36, "vert_hold_details", "Vert. Hold Details"),
         param::scalar(37, "v_frequency", "V Frequency").value(2).range(-UNBOUNDED, UNBOUNDED).slider(0, 4),
         param::scalar(38, "v_speed", "V Speed").value(2).range(-UNBOUNDED, UNBOUNDED).slider(0, 4),
-        param::scalar(39, "v_random", "V Random").value(0.1).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(40, "border_height", "Border Height").value(0.1).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(39, "v_random", "V Random").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
+        param::scalar(40, "border_height", "Border Height").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(41, "border_data", "Border Data").value(1).range(-UNBOUNDED, 10).slider(0, 2),
         param::group_end(42, "vert_hold_details_end"),
         param::group(43, "bars_details", "Bars Details"),
@@ -194,7 +197,7 @@ namespace functional_fx_suite::effects::tvdamage
         param::scalar(54, "roll_speed", "Roll Speed").value(3).range(-UNBOUNDED, UNBOUNDED).slider(0, 6),
         param::group_end(55, "stripes_details_end"),
         param::group(56, "fast_forward_details", "Fast Forward Details"),
-        param::scalar(57, "band_frequency", "Band Frequency").value(4).range(0.1, UNBOUNDED).slider(0.1, 8),
+        param::scalar(57, "band_frequency", "Band Frequency").value(4).range(-UNBOUNDED, UNBOUNDED).slider(0, 8),
         param::scalar(58, "band_shift", "Band Shift").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(59, "band_height", "Band Height").value(0.16).range(-UNBOUNDED, 1).slider(0, 1),
         param::group_end(60, "fast_forward_details_end"),
@@ -209,7 +212,7 @@ namespace functional_fx_suite::effects::tvdamage
         param::scalar(69, "vignette_radius", "Vignette Radius").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(70, "vignette_edge_softness", "Vignette Edge Softness")
             .value(0.5)
-            .range(0, UNBOUNDED)
+            .range(-UNBOUNDED, UNBOUNDED)
             .slider(0, 1),
         param::scalar(71, "vignette_rel_height", "Vignette Rel Height")
             .value(0.75)
@@ -600,10 +603,16 @@ namespace functional_fx_suite::effects::tvdamage
                 const double yy = to_yy(y + 0.5);
                 const double row_shift =
                     h_amount * (core::noise::fbm_2d(h_seed, t * h_freq * 0.2, (yy + h_roll) * h_freq, h_octaves) - 0.5);
-                const double ymod = floored_mod(yy + v.scalar(p::band_shift), 2.0 * aspect / band_frequency);
-                const double yband = ymod > band_height_rel ? 0.0 : ymod / band_height_rel;
-                constexpr double CURVE = 0.3;
-                const double ff_mask = ff_amount * (yband + (yband * yband - yband) * CURVE);
+                // no bands at Band Frequency 0 (the division would turn every row into NaN, even with no
+                // fast forward), and none to compute without Fast Forward Amount
+                double ff_mask = 0.0;
+                if (ff_amount != 0.0 && band_frequency != 0.0)
+                {
+                    const double ymod = floored_mod(yy + v.scalar(p::band_shift), 2.0 * aspect / band_frequency);
+                    const double yband = ymod > band_height_rel ? 0.0 : ymod / band_height_rel;
+                    constexpr double CURVE = 0.3;
+                    ff_mask = ff_amount * (yband + (yband * yband - yband) * CURVE);
+                }
                 const double v_wrapped = floored_mod(aspect + yy + hold_y_shift, v_wrap) - aspect;
                 const dashes border_dashes = dropout_row(border, v_wrapped);
                 const dashes ff_dashes = ff_mask != 0.0 ? dropout_row(ff_dropouts, yy) : dashes{};

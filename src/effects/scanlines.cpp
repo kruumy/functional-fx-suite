@@ -48,7 +48,7 @@ namespace functional_fx_suite::effects::scanlines
         param::scalar(5, "shift_red", "Shift Red").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
         param::scalar(6, "shift_green", "Shift Green").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
         param::scalar(7, "shift_blue", "Shift Blue").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
-        param::scalar(8, "add_noise", "Add Noise").value(0).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(8, "add_noise", "Add Noise").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(9, "noise_freq_rel", "Noise Freq Rel").value(1).range(0.01, UNBOUNDED).slider(0.01, 2),
         param::scalar(10, "brightness", "Brightness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::color(11, "scale_color", "Scale Color").value({1, 1, 1}),

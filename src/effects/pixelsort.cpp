@@ -87,7 +87,7 @@ namespace functional_fx_suite::effects::pixelsort
             .enabled_when(STYLE, RADIAL),
         param::scalar(6, "radial_inner_radius", "Inner Radius")
             .value(0.1)
-            .range(0, UNBOUNDED)
+            .range(-UNBOUNDED, UNBOUNDED)
             .slider(0, 2)
             .enabled_when(STYLE, RADIAL),
         param::scalar(7, "ray_length", "Ray Length")
@@ -106,7 +106,7 @@ namespace functional_fx_suite::effects::pixelsort
         param::scalar(12, "vary_start", "Vary Start").value(0.15).range(0, 1).enabled_when(STYLE, CIRCULAR),
         param::scalar(13, "inner_radius", "Inner Radius")
             .value(0)
-            .range(0, UNBOUNDED)
+            .range(-UNBOUNDED, UNBOUNDED)
             .slider(0, 2)
             .enabled_when(STYLE, CIRCULAR),
         param::scalar(14, "thickness", "Thickness")

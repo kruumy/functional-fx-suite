@@ -66,13 +66,13 @@ namespace functional_fx_suite::effects::zdefocus
         param::scalar(11, "roundness", "Roundness").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
         param::scalar(12, "rotate", "Rotate").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-180, 180),
         param::scalar(13, "bokeh", "Bokeh").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-1, 1),
-        param::scalar(14, "lens_noise", "Lens Noise").value(0).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(14, "lens_noise", "Lens Noise").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(15, "noise_freq", "Noise Freq").value(40).range(0.01, UNBOUNDED).slider(0.1, 50),
         param::scalar(16, "noise_freq_rel_x", "Noise Freq Rel X").value(1).range(0.01, UNBOUNDED).slider(0.1, 10),
         param::scalar(17, "noise_seed", "Noise Seed").value(0.123).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::group_end(18, "lens_end"),
         param::scalar(19, "use_gamma", "Use Gamma").value(1).range(0.1, UNBOUNDED).slider(0.1, 2),
-        param::scalar(20, "boost_highlights", "Boost Highlights").value(0).range(0, UNBOUNDED).slider(0, 1),
+        param::scalar(20, "boost_highlights", "Boost Highlights").value(0).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(21, "highlight_threshold", "Highlight Threshold")
             .value(0.9)
             .range(-UNBOUNDED, UNBOUNDED)
@@ -80,8 +80,8 @@ namespace functional_fx_suite::effects::zdefocus
         param::scalar(22, "brightness", "Brightness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(23, "offset_darks", "Offset Darks").value(0).range(-UNBOUNDED, UNBOUNDED).slider(-5, 1),
         param::scalar(24, "mix_with_source", "Mix With Source").value(0).range(-UNBOUNDED, 1).slider(0, 1),
-        param::scalar(25, "width_rel_near", "Width Rel Near").value(1).range(0, UNBOUNDED).slider(0, 2),
-        param::scalar(26, "width_rel_far", "Width Rel Far").value(1).range(0, UNBOUNDED).slider(0, 2),
+        param::scalar(25, "width_rel_near", "Width Rel Near").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
+        param::scalar(26, "width_rel_far", "Width Rel Far").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
         param::scalar(27, "fog_near", "Fog Near").value(0).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(28, "fog_far", "Fog Far").value(0).range(-UNBOUNDED, 1).slider(0, 1),
         param::color(29, "fog_color", "Fog Color").value({0.5, 0.5, 0.5}),
