@@ -50,7 +50,7 @@ namespace functional_fx_suite::effects::halftonecolor
     // Dots Angle is in degrees, shifts in dots
     static constexpr std::array<param, static_cast<std::size_t>(p::count)> PARAMS{
         param::choice(1, "dots_color", "Dots Color", "CMY|RGB"),
-        param::scalar(2, "dots_frequency", "Dots Frequency").value(50).range(-UNBOUNDED, UNBOUNDED).slider(1, 200),
+        param::scalar(2, "dots_frequency", "Dots Frequency").value(50).range(0, UNBOUNDED).slider(1, 200),
         param::scalar(3, "dots_angle", "Dots Angle").value(30).range(-UNBOUNDED, UNBOUNDED).slider(-180, 180),
         param::scalar(4, "dots_rel_width", "Dots Rel Width").value(1).range(0.01, UNBOUNDED).slider(0.1, 10),
         param::scalar(5, "dots_sharpness", "Dots Sharpness").value(4).range(-0.99, UNBOUNDED).slider(0, 10),

@@ -72,15 +72,15 @@ namespace functional_fx_suite::effects::digitaldamage
 
     static constexpr std::array<param, static_cast<std::size_t>(p::count)> PARAMS{
         param::scalar(1, "intensity", "Intensity").value(1).range(0, UNBOUNDED).slider(0, 5),
-        param::scalar(2, "time_intensity", "Time Intensity").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 5),
+        param::scalar(2, "time_intensity", "Time Intensity").value(1).range(0, UNBOUNDED).slider(0, 5),
         param::scalar(3, "damage_size", "Damage Size").value(1).range(0.001, UNBOUNDED).slider(0.001, 2),
         param::scalar(4, "damage_size_rel_x", "Damage Size Rel X").value(1).range(0.001, UNBOUNDED).slider(0.001, 2),
         param::toggle(5, "shift", "Shift").value(1),
         param::group(6, "shift_details", "Shift Details"),
         param::scalar(7, "shift_amount", "Shift Amount").value(0.1).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
-        param::scalar(8, "shift_threshold", "Shift Threshold").value(0.3).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(8, "shift_threshold", "Shift Threshold").value(0.3).range(0, 1).slider(0, 1),
         param::scalar(9, "shift_blink_freq", "Shift Blink Freq").value(10).range(0.1, UNBOUNDED).slider(0.1, 20),
-        param::scalar(10, "shift_always", "Shift Always").value(0.3).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(10, "shift_always", "Shift Always").value(0.3).range(0, 1).slider(0, 1),
         param::group_end(11, "shift_details_end"),
         param::toggle(12, "brights_noise", "Brights Noise").value(1),
         param::group(13, "brights_noise_details", "Brights Noise Details"),
@@ -91,19 +91,19 @@ namespace functional_fx_suite::effects::digitaldamage
             .slider(0, 1),
         param::scalar(16, "brights_band_freq", "Brights Band Freq").value(6).range(0.1, UNBOUNDED).slider(0.1, 20),
         param::scalar(17, "brights_blink_freq", "Brights Blink Freq").value(10).range(0.1, UNBOUNDED).slider(0.1, 20),
-        param::scalar(18, "brights_always", "Brights Always").value(0.23).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(18, "brights_always", "Brights Always").value(0.23).range(0, 1).slider(0, 1),
         param::group_end(19, "brights_noise_details_end"),
         param::toggle(20, "pixelate", "Pixelate").value(1),
         param::group(21, "pixelate_details", "Pixelate Details"),
         param::scalar(22, "pixelate_frequency", "Pixelate Frequency").value(40).range(1, UNBOUNDED).slider(4, 200),
-        param::scalar(23, "pixelate_hold", "Pixelate Hold").value(0.95).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(23, "pixelate_hold", "Pixelate Hold").value(0.95).range(0, 1).slider(0, 1),
         param::scalar(24, "pixelate_threshold", "Pixelate Threshold").value(0.1).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(25, "pixelate_overdrive", "Pixelate Overdrive")
             .value(1.6)
             .range(-UNBOUNDED, UNBOUNDED)
             .slider(0, 10),
         param::scalar(26, "pixelate_blink_freq", "Pixelate Blink Freq").value(10).range(0.1, UNBOUNDED).slider(0.1, 20),
-        param::scalar(27, "pixelate_always", "Pixelate Always").value(0.15).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(27, "pixelate_always", "Pixelate Always").value(0.15).range(0, 1).slider(0, 1),
         param::group_end(28, "pixelate_details_end"),
         param::toggle(29, "block_noise", "Block Noise").value(1),
         param::group(30, "block_noise_details", "Block Noise Details"),
@@ -112,7 +112,7 @@ namespace functional_fx_suite::effects::digitaldamage
         param::scalar(33, "blocks_softness", "Blocks Softness").value(0.2).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(34, "blocks_chroma", "Blocks Chroma").value(0.95).range(-UNBOUNDED, 1).slider(0, 1),
         param::scalar(35, "blocks_blink_freq", "Blocks Blink Freq").value(10).range(0.1, UNBOUNDED).slider(0.1, 20),
-        param::scalar(36, "blocks_always", "Blocks Always").value(0.15).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(36, "blocks_always", "Blocks Always").value(0.15).range(0, 1).slider(0, 1),
         param::scalar(37, "blocks_affect_alpha", "Blocks Affect Alpha")
             .value(0)
             .range(-UNBOUNDED, UNBOUNDED)
@@ -124,7 +124,7 @@ namespace functional_fx_suite::effects::digitaldamage
         param::scalar(42, "invert_darken", "Invert Darken").value(0.4).range(-UNBOUNDED, UNBOUNDED).slider(0, 1),
         param::scalar(43, "invert_pattern_freq", "Invert Pattern Freq").value(2).range(0.1, UNBOUNDED).slider(0.1, 5),
         param::scalar(44, "invert_blink_freq", "Invert Blink Freq").value(10).range(0.1, UNBOUNDED).slider(0.1, 20),
-        param::scalar(45, "invert_always", "Invert Always").value(0.21).range(-UNBOUNDED, 1).slider(0, 1),
+        param::scalar(45, "invert_always", "Invert Always").value(0.21).range(0, 1).slider(0, 1),
         param::group_end(46, "invert_details_end"),
         param::scalar(47, "seed", "Seed").value(1.23).range(-UNBOUNDED, UNBOUNDED).slider(0, 2.46),
         param::choice(48, "mask_use", "Mask Use", "Luma|Alpha"),

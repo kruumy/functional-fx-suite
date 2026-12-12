@@ -36,7 +36,7 @@ namespace functional_fx_suite::effects::edgedetect
         param::choice(1, "style", "Style", "RGB Edges|Chroma Edges|Mono Edges"),
         param::scalar(2, "edge_smooth", "Edge Smooth").value(0.0224).range(0, UNBOUNDED).slider(0, 1),
         param::toggle(3, "subpixel_smooth", "Subpixel Smooth").value(1),
-        param::scalar(4, "brightness", "Brightness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 10),
+        param::scalar(4, "brightness", "Brightness").value(1).range(0, UNBOUNDED).slider(0, 10),
         param::scalar(5, "saturation", "Saturation")
             .value(1)
             .range(-UNBOUNDED, 10)

@@ -79,7 +79,7 @@ namespace functional_fx_suite::effects::edgerays
         param::choice(14, "rays_res", "Rays Res", "Full|Half|Quarter"),
         param::choice(15, "show", "Show", "Result|Edges|Rays"),
         param::scalar(16, "edge_thickness", "Edge Thickness").value(0.022).range(0, UNBOUNDED).slider(0, 1),
-        param::scalar(17, "edge_brightness", "Edge Brightness").value(1).range(-UNBOUNDED, UNBOUNDED).slider(0, 2),
+        param::scalar(17, "edge_brightness", "Edge Brightness").value(1).range(0, UNBOUNDED).slider(0, 2),
         param::toggle(18, "edge_subpixel", "Edge Subpixel").value(1),
         param::group(19, "shimmer", "Shimmer"),
         param::scalar(20, "shimmer_amp", "Shimmer Amp").value(0.5).range(0, UNBOUNDED).slider(0, 5),
