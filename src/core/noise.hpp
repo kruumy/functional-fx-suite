@@ -93,8 +93,9 @@ namespace functional_fx_suite::core::noise
         [[nodiscard]] double at(std::uint32_t seed, double x, double y, double z)
         {
             const double iz = std::floor(z);
-            if (seed != seed_ || iz != iz_)
+            if (!primed_ || seed != seed_ || iz != iz_)
             {
+                primed_ = true;
                 seed_ = seed;
                 iz_ = iz;
                 layers_[0].seed = combine(seed, cell(iz));
@@ -132,8 +133,10 @@ namespace functional_fx_suite::core::noise
             }
         };
 
+        // an explicit flag, not a NaN iz_, marks the cache unset: fast-math builds may fold NaN compares away
+        bool primed_ = false;
         std::uint32_t seed_ = 0;
-        double iz_ = std::nan("");
+        double iz_ = 0;
         std::array<layer, 2> layers_{};
     };
 
