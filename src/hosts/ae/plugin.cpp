@@ -75,13 +75,38 @@ namespace functional_fx_suite::hosts::ae::plugin
         dst[n] = '\0';
     }
 
+    // a failed host call, carrying AE's code back to it (a cancelled render must return PF_Interrupt_CANCEL)
+    class host_error : public std::runtime_error
+    {
+      public:
+        explicit host_error(PF_Err err) : std::runtime_error("host call failed"), err_(err)
+        {
+        }
+        [[nodiscard]] PF_Err err() const
+        {
+            return err_;
+        }
+
+      private:
+        PF_Err err_;
+    };
+
     static PF_Err check(PF_Err err)
     {
         if (err != PF_Err_NONE)
         {
-            throw std::runtime_error("host call failed");
+            throw host_error(err);
         }
         return err;
+    }
+
+    // AEGP codes aren't PF_Err codes, so they reach AE as a generic failure
+    static void check_aegp(A_Err err)
+    {
+        if (err != A_Err_NONE)
+        {
+            throw std::runtime_error("AEGP call failed");
+        }
     }
 
     static double downsample(const PF_RationalScale& s)
@@ -234,7 +259,7 @@ namespace functional_fx_suite::hosts::ae::plugin
         const suite<AEGP_StreamSuite6> streams(in, kAEGPStreamSuite, kAEGPStreamSuiteVersion6);
         const suite<AEGP_DynamicStreamSuite4> dynamic(in, kAEGPDynamicStreamSuite, kAEGPDynamicStreamSuiteVersion4);
         AEGP_EffectRefH effect = nullptr;
-        check(pf->AEGP_GetNewEffectForEffect(*aegp_id, in->effect_ref, &effect));
+        check_aegp(pf->AEGP_GetNewEffectForEffect(*aegp_id, in->effect_ref, &effect));
         A_Err err = A_Err_NONE;
         for (const auto& [index, hide] : hidden)
         {
@@ -258,7 +283,7 @@ namespace functional_fx_suite::hosts::ae::plugin
             }
         }
         effects->AEGP_DisposeEffect(effect);
-        check(err);
+        check_aegp(err);
     }
 
     // hides (or, without AEGP, grays out) params whose controlling choice (e.g. Style) doesn't use them
@@ -295,15 +320,26 @@ namespace functional_fx_suite::hosts::ae::plugin
         return PF_Err_NONE;
     }
 
+    static bool empty(const PF_LRect& r)
+    {
+        return r.right <= r.left || r.bottom <= r.top;
+    }
+
     static PF_LRect intersect(const PF_LRect& a, const PF_LRect& b)
     {
-        PF_LRect r{std::max(a.left, b.left), std::max(a.top, b.top), std::min(a.right, b.right),
-                   std::min(a.bottom, b.bottom)};
-        if (r.right < r.left || r.bottom < r.top)
+        const PF_LRect r{std::max(a.left, b.left), std::max(a.top, b.top), std::min(a.right, b.right),
+                         std::min(a.bottom, b.bottom)};
+        return empty(r) ? PF_LRect{} : r;
+    }
+
+    static PF_LRect unite(const PF_LRect& a, const PF_LRect& b)
+    {
+        if (empty(a))
         {
-            r = PF_LRect{};
+            return b;
         }
-        return r;
+        return PF_LRect{std::min(a.left, b.left), std::min(a.top, b.top), std::max(a.right, b.right),
+                        std::max(a.bottom, b.bottom)};
     }
 
     static core::param_values read_params(PF_InData* in, const core::effect& fx, const layout& l, const core::frame& f,
@@ -337,6 +373,8 @@ namespace functional_fx_suite::hosts::ae::plugin
         const layout l(fx);
         PF_RenderRequest req = extra->input->output_request;
         const core::frame f = layer_frame(in);
+        const PF_LRect layer{0, 0, static_cast<A_long>(std::ceil(f.cx * 2.0)),
+                             static_cast<A_long>(std::ceil(f.cy * 2.0))};
         if (fx.output_bounds != nullptr)
         {
             // everything upstream produced, as an earlier effect may have grown the layer; AE clips this to its bounds
@@ -345,8 +383,8 @@ namespace functional_fx_suite::hosts::ae::plugin
         }
         else if (fx.reads_outside)
         {
-            req.rect =
-                PF_LRect{0, 0, static_cast<A_long>(std::ceil(f.cx * 2.0)), static_cast<A_long>(std::ceil(f.cy * 2.0))};
+            // the whole layer pixels may move from, plus any requested area an earlier effect grew the layer into
+            req.rect = unite(req.rect, layer);
         }
         const auto checkout_layer = [&](int index, checkout id, PF_CheckoutResult& result) {
             return extra->cb->checkout_layer(in->effect_ref, index, static_cast<A_long>(id), &req, in->current_time,
@@ -384,6 +422,11 @@ namespace functional_fx_suite::hosts::ae::plugin
                 read_params(in, fx, l, f, in->current_time), core::rect{m.left, m.top, m.right, m.bottom},
                 core::pixel_scale{.x = downsample(in->downsample_x), .y = downsample(in->downsample_y)});
             max_rect = PF_LRect{r.x0, r.y0, r.x1, r.y1};
+        }
+        else if (fx.reads_outside)
+        {
+            // moved or spread pixels can land anywhere in the layer, even where an earlier effect left nothing
+            max_rect = unite(input.max_result_rect, layer);
         }
         extra->output->result_rect =
             fx.reads_outside ? intersect(extra->input->output_request.rect, max_rect) : input.result_rect;
@@ -557,6 +600,10 @@ namespace functional_fx_suite::hosts::ae::plugin
             default:
                 return PF_Err_NONE;
             }
+        }
+        catch (const host_error& e)
+        {
+            return e.err();
         }
         catch (const std::bad_alloc&)
         {

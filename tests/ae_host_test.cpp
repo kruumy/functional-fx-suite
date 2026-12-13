@@ -17,6 +17,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <string_view>
 #include <vector>
 #include <windows.h>
@@ -37,6 +38,8 @@ namespace functional_fx_suite::tests::ae_host_test
         std::function<PF_EffectWorld*(A_long)> input_at; // the input layer at a time
         std::vector<A_long> held;                        // other frames checked out and not yet checked in
         PF_LRect input_request{};                        // the area pre-render last asked of the input layer
+        std::optional<PF_LRect> input_max;               // the input's max_result_rect, else the whole output
+        PF_Err checkout_error = PF_Err_NONE;             // what checkout_layer returns
     };
 
     static host_state state;
@@ -117,12 +120,17 @@ namespace functional_fx_suite::tests::ae_host_test
             state.input_request = req->rect;
         }
         *result = PF_CheckoutResult{};
-        result->result_rect = PF_LRect{0, 0, state.output->width, state.output->height};
-        result->max_result_rect = result->result_rect;
-        return PF_Err_NONE;
+        result->max_result_rect = state.input_max.value_or(PF_LRect{0, 0, state.output->width, state.output->height});
+        result->result_rect = result->max_result_rect;
+        return state.checkout_error;
     }
     static PF_Err checkout_layer_pixels(PF_ProgPtr, A_long id, PF_EffectWorld** pixels)
     {
+        if (state.checkout_error != PF_Err_NONE)
+        {
+            *pixels = nullptr;
+            return state.checkout_error;
+        }
         const auto it = state.input_times.find(id);
         *pixels = it != state.input_times.end() ? state.input_at(it->second) : nullptr;
         if (id >= 3 && *pixels != nullptr)
@@ -334,6 +342,79 @@ namespace functional_fx_suite::tests::ae_host_test
         state.output = nullptr;
     }
 
+    // an effect reading outside each pixel, after an earlier effect that left only a corner of the layer:
+    // its max rect covers the layer whatever AE asks for, and every result fits in it
+    static void run_sparse_input(entry_fn entry, PF_InData in, PF_OutData& out, const core::effect& fx)
+    {
+        constexpr int W = 96;
+        constexpr int H = 64;
+        world<PF_PixelFloat> output(W, H);
+        state.output = &output.w;
+        state.input_max = PF_LRect{10, 10, 20, 20};
+        in.width = W;
+        in.height = H;
+        std::vector<PF_LRect> maxes;
+        for (const PF_LRect& request :
+             {PF_LRect{0, 0, W, H}, PF_LRect{60, 40, W, H}, PF_LRect{-20, -20, W + 20, H + 20}})
+        {
+            PF_PreRenderInput pre_in{};
+            pre_in.output_request.rect = request;
+            PF_PreRenderOutput pre_out{};
+            PF_PreRenderCallbacks pre_cb{};
+            pre_cb.checkout_layer = checkout_layer;
+            PF_PreRenderExtra pre{&pre_in, &pre_out, &pre_cb};
+            check(entry(PF_Cmd_SMART_PRE_RENDER, &in, &out, nullptr, nullptr, &pre) == PF_Err_NONE,
+                  std::format("{}: sparse pre-render", fx.name));
+            const PF_LRect& m = pre_out.max_result_rect;
+            const PF_LRect& r = pre_out.result_rect;
+            check(m.left <= 0 && m.top <= 0 && m.right >= W && m.bottom >= H,
+                  std::format("{}: max rect covers the layer past a sparse input", fx.name));
+            check(r.left >= m.left && r.top >= m.top && r.right <= m.right && r.bottom <= m.bottom &&
+                      r.left <= r.right && r.top <= r.bottom,
+                  std::format("{}: result rect fits in the max rect", fx.name));
+            const PF_LRect& asked = state.input_request;
+            check(asked.left <= std::min(r.left, 0) && asked.top <= std::min(r.top, 0) &&
+                      asked.right >= std::max(r.right, W) && asked.bottom >= std::max(r.bottom, H),
+                  std::format("{}: asks the input for the layer and all of its result", fx.name));
+            maxes.push_back(m);
+        }
+        check(std::ranges::all_of(
+                  maxes, [&](const PF_LRect& m) { return std::memcmp(&m, maxes.data(), sizeof(PF_LRect)) == 0; }),
+              std::format("{}: max rect doesn't depend on the request", fx.name));
+        state.input_max.reset();
+        state.output = nullptr;
+    }
+
+    // AE cancels renders it no longer needs through the checkout; the effect must hand the cancel back
+    static void run_cancel(entry_fn entry, PF_InData in, PF_OutData& out, const core::effect& fx)
+    {
+        constexpr int W = 96;
+        constexpr int H = 64;
+        world<PF_PixelFloat> output(W, H);
+        state.output = &output.w;
+        state.checkout_error = PF_Interrupt_CANCEL;
+        in.width = W;
+        in.height = H;
+        PF_PreRenderInput pre_in{};
+        pre_in.output_request.rect = PF_LRect{0, 0, W, H};
+        PF_PreRenderOutput pre_out{};
+        PF_PreRenderCallbacks pre_cb{};
+        pre_cb.checkout_layer = checkout_layer;
+        PF_PreRenderExtra pre{&pre_in, &pre_out, &pre_cb};
+        check(entry(PF_Cmd_SMART_PRE_RENDER, &in, &out, nullptr, nullptr, &pre) == PF_Interrupt_CANCEL,
+              std::format("{}: a cancelled checkout cancels pre-render", fx.name));
+        PF_SmartRenderInput render_in{};
+        PF_SmartRenderCallbacks render_cb{};
+        render_cb.checkout_layer_pixels = checkout_layer_pixels;
+        render_cb.checkin_layer_pixels = checkin_layer_pixels;
+        render_cb.checkout_output = checkout_output;
+        PF_SmartRenderExtra render{&render_in, &render_cb};
+        check(entry(PF_Cmd_SMART_RENDER, &in, &out, nullptr, nullptr, &render) == PF_Interrupt_CANCEL,
+              std::format("{}: a cancelled checkout cancels the render", fx.name));
+        state.checkout_error = PF_Err_NONE;
+        state.output = nullptr;
+    }
+
     static void run_plugin(const std::string& path)
     {
         HMODULE lib = LoadLibraryA(path.c_str());
@@ -392,6 +473,11 @@ namespace functional_fx_suite::tests::ae_host_test
         {
             run_expand(entry, in, out, *fx);
         }
+        else if (fx->reads_outside)
+        {
+            run_sparse_input(entry, in, out, *fx);
+        }
+        run_cancel(entry, in, out, *fx);
     }
 } // namespace functional_fx_suite::tests::ae_host_test
 
