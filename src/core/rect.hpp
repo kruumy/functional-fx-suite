@@ -36,7 +36,8 @@ namespace functional_fx_suite::core
         // the overlap of both; empty() when they don't meet
         [[nodiscard]] constexpr rect intersected(const rect& o) const
         {
-            return {.x0 = std::max(x0, o.x0), .y0 = std::max(y0, o.y0), .x1 = std::min(x1, o.x1), .y1 = std::min(y1, o.y1)};
+            return {
+                .x0 = std::max(x0, o.x0), .y0 = std::max(y0, o.y0), .x1 = std::min(x1, o.x1), .y1 = std::min(y1, o.y1)};
         }
         // grown by n pixels on every side
         [[nodiscard]] constexpr rect grown(int n) const
