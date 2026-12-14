@@ -80,8 +80,7 @@ namespace functional_fx_suite::effects::liquidglass
         const double amount = round_blur / s;
         // the blur runs its passes a full reach past the layer, or the edge would lose weight and creep in
         const int margin = core::blur::reach(amount);
-        const core::rect grid =
-            cover(r).grown(margin).intersected(cover(src.bounds).grown(margin)).united(cover(r));
+        const core::rect grid = cover(r).grown(margin).intersected(cover(src.bounds).grown(margin)).united(cover(r));
         core::buffer grid_buffer(grid, 1);
         const core::image& g = grid_buffer.view();
         const auto area = static_cast<float>(s * s);
