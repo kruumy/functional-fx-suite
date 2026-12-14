@@ -470,8 +470,7 @@ namespace functional_fx_suite::effects::lensflare
         const core::image& dst = args.dst;
         const double blur_px = core::blur::amount_px(v.scalar(p::blur_flare), f);
         const int pad = core::blur::reach(blur_px);
-        core::buffer flare_buf(
-            core::rect{dst.bounds.x0 - pad, dst.bounds.y0 - pad, dst.bounds.x1 + pad, dst.bounds.y1 + pad}, 3);
+        core::buffer flare_buf(dst.bounds.grown(pad), 3);
         const core::image& flare = flare_buf.view();
         if (found)
         {

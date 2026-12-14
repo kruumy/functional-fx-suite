@@ -17,7 +17,7 @@ namespace functional_fx_suite::core::mask
         // margin so pixels near the edge of the area blur against their real neighbours
         const int margin = blur::reach(amount);
         const rect& s = args.src.bounds;
-        out.reset(rect{s.x0 - margin, s.y0 - margin, s.x1 + margin, s.y1 + margin}, channels);
+        out.reset(s.grown(margin), channels);
         const image& m = out.view();
         const image& in = *args.mask;
         parallel::for_pixels(m.bounds, [&](int x, int y) {

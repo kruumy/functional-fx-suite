@@ -2513,6 +2513,76 @@ namespace functional_fx_suite::tests::effects_test
               "f_vhs renders at its extremes");
     }
 
+    static void liquid_glasses()
+    {
+        const core::buffer src = card(64, 48);
+        const auto none = [](const core::effect&, core::param_values&) {};
+        const auto clear = [](const core::effect& fx, core::param_values& v) {
+            set(fx, v, "tint_opacity", 0.0);
+            set(fx, v, "saturation", 1.0);
+            set(fx, v, "highlight", 0.0);
+        };
+        const auto same = [&](const core::buffer& out, int x, int y) {
+            return std::ranges::all_of(std::views::iota(0, 4), [&](int c) {
+                return std::abs(out.view().at(x, y)[c] - src.view().at(x, y)[c]) < 1e-5f;
+            });
+        };
+
+        check(run("f_liquidglass", src.view(),
+                  [&](const core::effect& fx, core::param_values& v) {
+                      clear(fx, v);
+                      set(fx, v, "roundness", 0.0);
+                      set(fx, v, "refraction", 0.0);
+                  }).max_diff < 1e-5,
+              "f_liquidglass with no rounding, bending or light leaves the clip alone");
+        check(run("f_liquidglass", src.view(),
+                  [&](const core::effect& fx, core::param_values& v) {
+                      clear(fx, v);
+                      set(fx, v, "roundness", 0.0);
+                      set(fx, v, "bevel", 0.0);
+                  }).max_diff < 1e-5,
+              "f_liquidglass with no bevel has no rim to bend");
+        const run_result defaults = run("f_liquidglass", src.view(), none);
+        check(defaults.max_diff > 0.05, "f_liquidglass changes the clip at the defaults");
+        check(defaults.sum_diff == run("f_liquidglass", src.view(), none).sum_diff, "f_liquidglass is repeatable");
+        check(defaults.out.view().at(0, 0)[3] < 0.5f && defaults.out.view().at(32, 0)[3] > 0.9f,
+              "f_liquidglass rounds the clip's corners");
+        check(same(run("f_liquidglass", src.view(), clear).out, 32, 24),
+              "f_liquidglass clear glass leaves the flat middle alone");
+
+        const run_result huge = run("f_liquidglass", src.view(), [](const core::effect& fx, core::param_values& v) {
+            set(fx, v, "bevel", 1000.0);
+            set(fx, v, "roundness", 1000.0);
+            set(fx, v, "frost", 1000.0);
+            set(fx, v, "refraction", 1000.0);
+        });
+        check(core::finite(huge.out.view().at(32, 24)[0]), "f_liquidglass renders huge params within the layer");
+
+        // the glass is the clip's own alpha: transparent stays transparent and gets a rim of its own
+        core::buffer half = card(64, 48);
+        for (int y = 0; y < 48; ++y)
+        {
+            std::fill_n(half.view().at(0, y), 32 * 4, 0.0f);
+        }
+        const run_result halved = run("f_liquidglass", half.view(), none);
+        check(halved.out.view().at(10, 24)[3] == 0.0f && halved.out.view().at(34, 24)[0] != half.view().at(34, 24)[0],
+              "f_liquidglass follows the clip's alpha");
+
+        // a faint clip keeps its opacity and still gets a rim
+        core::buffer faint = card(64, 48);
+        for (int y = 0; y < 48; ++y)
+        {
+            for (float& c : std::span<float>(faint.view().at(0, y), std::size_t{64} * 4))
+            {
+                c *= 0.3f;
+            }
+        }
+        const run_result fainted = run("f_liquidglass", faint.view(), none);
+        check(std::abs(fainted.out.view().at(32, 24)[3] - 0.3f) < 1e-4f &&
+                  fainted.out.view().at(1, 24)[0] != faint.view().at(1, 24)[0],
+              "f_liquidglass keeps a faint clip's opacity and rim");
+    }
+
     // a NaN pixel (built from its bits, so fast-math builds keep it) takes the lowest output level
     static void dither_nan()
     {
@@ -2557,5 +2627,6 @@ int main()
     functional_fx_suite::tests::effects_test::shake_depths();
     functional_fx_suite::tests::effects_test::vhs_tapes();
     functional_fx_suite::tests::effects_test::dither_nan();
+    functional_fx_suite::tests::effects_test::liquid_glasses();
     return functional_fx_suite::tests::finish("");
 }

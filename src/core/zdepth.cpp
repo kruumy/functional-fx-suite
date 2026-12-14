@@ -71,8 +71,7 @@ namespace functional_fx_suite::core::zdepth
         const bool comp = settings.comp;
         const rect& b = src.bounds;
         const image& dst = args.dst;
-        const rect overlap{std::max(b.x0, dst.bounds.x0), std::max(b.y0, dst.bounds.y0), std::min(b.x1, dst.bounds.x1),
-                           std::min(b.y1, dst.bounds.y1)};
+        const rect overlap = b.intersected(dst.bounds);
         buffer layer(b, 4);
         const image& l = layer.view();
         // dst is the accumulator; outside the source it stays transparent

@@ -33,5 +33,15 @@ namespace functional_fx_suite::core
         {
             return {std::min(x0, o.x0), std::min(y0, o.y0), std::max(x1, o.x1), std::max(y1, o.y1)};
         }
+        // the overlap of both; empty() when they don't meet
+        [[nodiscard]] constexpr rect intersected(const rect& o) const
+        {
+            return {.x0 = std::max(x0, o.x0), .y0 = std::max(y0, o.y0), .x1 = std::min(x1, o.x1), .y1 = std::min(y1, o.y1)};
+        }
+        // grown by n pixels on every side
+        [[nodiscard]] constexpr rect grown(int n) const
+        {
+            return {.x0 = x0 - n, .y0 = y0 - n, .x1 = x1 + n, .y1 = y1 + n};
+        }
     };
 } // namespace functional_fx_suite::core

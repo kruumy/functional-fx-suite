@@ -35,6 +35,7 @@
 #include "effects/jpegdamage.hpp"
 #include "effects/lensdirt.hpp"
 #include "effects/lensflare.hpp"
+#include "effects/liquidglass.hpp"
 #include "effects/melt.hpp"
 #include "effects/mosaic.hpp"
 #include "effects/motiondetect.hpp"
@@ -70,7 +71,7 @@ namespace functional_fx_suite::effects::catalog
 {
     std::span<const core::effect* const> all()
     {
-        static const std::array<const core::effect*, 64> EFFECTS{
+        static const std::array<const core::effect*, 65> EFFECTS{
             &shake::get(),         &tint::get(),          &rays::get(),         &glow::get(),
             &ultraglow::get(),     &glowaura::get(),      &glowdark::get(),     &glowrings::get(),
             &glint::get(),         &hotspots::get(),      &edgerays::get(),     &vignette::get(),
@@ -86,7 +87,8 @@ namespace functional_fx_suite::effects::catalog
             &reverseedits::get(),  &lensdirt::get(),      &digitize::get(),     &heatdistortion::get(),
             &edgeextend::get(),    &motionwarp::get(),    &tiltshift::get(),    &datamosh::get(),
             &slitscan::get(),      &crt::get(),           &dither::get(),       &flowvectors::get(),
-            &melt::get(),          &bitshift::get(),      &fog::get(),          &vhs::get()};
+            &melt::get(),          &bitshift::get(),      &fog::get(),          &vhs::get(),
+            &liquidglass::get()};
         return EFFECTS;
     }
 

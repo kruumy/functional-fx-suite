@@ -34,7 +34,7 @@ set(FFX_EFFECTS shake tint rays glow ultraglow glowaura glowdark glowrings glint
     pseudocolor psykoblobs psykostripes ascii rollingbar zdefocus lensflare timewarprgb
     timedisplace motiondetect freezeframe jitterframes reverseedits lensdirt digitize
     heatdistortion edgeextend motionwarp tiltshift datamosh slitscan crt dither
-    flowvectors melt bitshift fog vhs)
+    flowvectors melt bitshift fog vhs liquidglass)
 
 add_library(${PROJECT_NAME} STATIC
     src/core/blur.cpp
@@ -88,6 +88,7 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/jpegdamage.cpp
     src/effects/lensdirt.cpp
     src/effects/lensflare.cpp
+    src/effects/liquidglass.cpp
     src/effects/melt.cpp
     src/effects/mosaic.cpp
     src/effects/motiondetect.cpp
@@ -194,6 +195,7 @@ if(FFX_BUILD_AE)
         ffx_add_ae_plugin(warpchroma CATEGORY "Functional Distort")
         ffx_add_ae_plugin(warpfisheye CATEGORY "Functional Distort")
         ffx_add_ae_plugin(warppuddle CATEGORY "Functional Distort" TIME_VARYING)
+        ffx_add_ae_plugin(liquidglass CATEGORY "Functional Distort")
         ffx_add_ae_plugin(zblur CATEGORY "Functional Blur")
         ffx_add_ae_plugin(zdefocus CATEGORY "Functional Blur")
         ffx_add_ae_plugin(blurmocurves CATEGORY "Functional Blur" TIME_VARYING WIDE_TIME)

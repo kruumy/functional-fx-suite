@@ -105,10 +105,7 @@ namespace functional_fx_suite::hosts::ofx::pixels
     {
         check_components(dst);
         const core::rect host = to_core(dst.x1, dst.y1, dst.x2, dst.y2);
-        window = core::rect{std::max(window.x0, std::max(host.x0, src.bounds.x0)),
-                            std::max(window.y0, std::max(host.y0, src.bounds.y0)),
-                            std::min(window.x1, std::min(host.x1, src.bounds.x1)),
-                            std::min(window.y1, std::min(host.y1, src.bounds.y1))};
+        window = window.intersected(host).intersected(src.bounds);
         if (window.empty())
         {
             return;
