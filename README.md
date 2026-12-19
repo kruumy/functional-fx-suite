@@ -1,7 +1,9 @@
 # Functional Effects Suite
 
+<p align="center"><img src="docs/hero.png" alt="" width="100%"></p>
+
 Free, open-source visual effects plugins for After Effects and OFX hosts.
-Each plugin runs fully locally: no settings files, no network, no licensing.
+Each plugin runs fully locally: no network, no licensing.
 
 ## Effects
 
@@ -23,5 +25,6 @@ the After Effects SDK from Adobe and put it in `external/AfterEffectsSDK`; witho
 ## More
 
 - [How to add an effect](docs/How%20to%20add%20an%20effect.md)
+- `tools/branding/make_hero.py` renders the image above through `fxrender`.
 - `tools/presets/sapphire_presets.py` converts After Effects presets of S_Shake, S_Flicker and S_BlurMoCurves to
   f_shake, f_flicker and f_blurmocurves.

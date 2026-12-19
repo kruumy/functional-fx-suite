@@ -12,6 +12,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,10 +34,11 @@ namespace functional_fx_suite::tools::fxrender
     };
 
     static constexpr std::string_view USAGE = R"(usage: fxrender <effect> [options] [name=value ...]
-  --in <file.ppm>    input image (binary P6); default is a synthetic test card. A run of '#'
-                     (clip_####.ppm) numbers a sequence: frame = round(time * fps), and effects
-                     that read other frames load their numbers; missing files are transparent
-  --out <file.ppm>   output image; default <effect>.ppm
+  --in <file.ppm>    input image (binary P6, or P7 PAM with alpha); default is a synthetic test
+                     card. A run of '#' (clip_####.ppm) numbers a sequence: frame =
+                     round(time * fps), and effects that read other frames load their numbers;
+                     missing files are transparent
+  --out <file.ppm>   output image; a .pam extension keeps alpha; default <effect>.ppm
   --size <W>x<H>     test card size (default 960x540)
   --time <seconds>   render time (default 0)
   --fps <rate>       frame rate (default 24)
@@ -227,20 +229,45 @@ Vectors take comma-separated values (center=0.1,0.2); choices take their index.
         return card;
     }
 
+    // binary P6 PPM, or P7 PAM with straight (unpremultiplied) RGB_ALPHA or RGB
     static core::buffer read_ppm(const std::string& path)
     {
         std::ifstream f(path, std::ios::binary);
         std::string magic;
         int w = 0;
         int h = 0;
+        int depth = 3;
         int maxval = 0;
-        f >> magic >> w >> h >> maxval;
-        f.get();
-        if (!f || magic != "P6" || w <= 0 || h <= 0 || maxval != 255)
+        f >> magic;
+        if (magic == "P7")
         {
-            throw std::runtime_error(std::format("{}: expected an 8-bit binary P6 PPM", path));
+            for (std::string key; f >> key && key != "ENDHDR";)
+            {
+                if (key.starts_with('#'))
+                {
+                    f.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+                    continue;
+                }
+                std::string value;
+                f >> value;
+                int* field = key == "WIDTH" ? &w : key == "HEIGHT" ? &h : key == "DEPTH" ? &depth : &maxval;
+                if (key == "WIDTH" || key == "HEIGHT" || key == "DEPTH" || key == "MAXVAL")
+                {
+                    *field = std::atoi(value.c_str());
+                }
+            }
         }
-        std::vector<unsigned char> bytes(static_cast<std::size_t>(w) * h * 3);
+        else
+        {
+            f >> w >> h >> maxval;
+        }
+        f.get();
+        if (!f || (magic != "P6" && magic != "P7") || w <= 0 || h <= 0 || maxval != 255 || (depth != 3 && depth != 4))
+        {
+            throw std::runtime_error(std::format("{}: expected an 8-bit binary P6 PPM or RGB(A) P7 PAM", path));
+        }
+        const auto channels = static_cast<std::size_t>(depth);
+        std::vector<unsigned char> bytes(static_cast<std::size_t>(w) * h * channels);
         f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         if (!f)
         {
@@ -250,10 +277,12 @@ Vectors take comma-separated values (center=0.1,0.2); choices take their index.
         for (std::size_t i = 0; i < static_cast<std::size_t>(w) * h; ++i)
         {
             float* p = img.view().data + i * 4;
-            std::ranges::transform(bytes.begin() + static_cast<std::ptrdiff_t>(i * 3),
-                                   bytes.begin() + static_cast<std::ptrdiff_t>(i * 3 + 3), p,
-                                   [](unsigned char b) { return b / 255.0f; });
-            p[3] = 1.0f;
+            const unsigned char* b = bytes.data() + i * channels;
+            p[3] = channels == 4 ? b[3] / 255.0f : 1.0f;
+            for (int c = 0; c < 3; ++c)
+            {
+                p[c] = b[c] / 255.0f * p[3];
+            }
         }
         return img;
     }
@@ -271,21 +300,36 @@ Vectors take comma-separated values (center=0.1,0.2); choices take their index.
         return pattern.replace(first, width, std::format("{:0{}}", frame, width));
     }
 
-    // premultiplied rgb is written as-is, i.e. composited over black
+    // a .pam path gets straight RGBA (P7); anything else gets P6 with premultiplied rgb as-is, i.e. over black
     static void write_ppm(const std::string& path, const core::image& img)
     {
+        std::string ext = std::filesystem::path(path).extension().string();
+        std::ranges::transform(ext, ext.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        const bool pam = ext == ".pam";
+        const int channels = pam ? 4 : 3;
         std::ofstream f(path, std::ios::binary);
-        f << std::format("P6\n{} {}\n255\n", img.bounds.width(), img.bounds.height());
-        std::vector<unsigned char> row(static_cast<std::size_t>(img.bounds.width()) * 3);
+        f << (pam ? std::format("P7\nWIDTH {}\nHEIGHT {}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",
+                                img.bounds.width(), img.bounds.height())
+                  : std::format("P6\n{} {}\n255\n", img.bounds.width(), img.bounds.height()));
+        std::vector<unsigned char> row(static_cast<std::size_t>(img.bounds.width()) * channels);
+        const auto byte = [](float v) {
+            return static_cast<unsigned char>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+        };
         for (int y = img.bounds.y0; y < img.bounds.y1; ++y)
         {
             for (int x = img.bounds.x0; x < img.bounds.x1; ++x)
             {
                 const float* p = img.at(x, y);
+                unsigned char* out = row.data() + static_cast<std::size_t>(x - img.bounds.x0) * channels;
+                // light added past alpha (flares, glows) raises alpha so the PAM over black matches the P6
+                const float a = std::clamp(std::max({p[3], p[0], p[1], p[2]}), 0.0f, 1.0f);
                 for (int c = 0; c < 3; ++c)
                 {
-                    row[static_cast<std::size_t>(x - img.bounds.x0) * 3 + c] =
-                        static_cast<unsigned char>(std::lround(std::clamp(p[c], 0.0f, 1.0f) * 255.0f));
+                    out[c] = byte(pam ? (a > 0.0f ? p[c] / a : 0.0f) : p[c]);
+                }
+                if (pam)
+                {
+                    out[3] = byte(a);
                 }
             }
             f.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(row.size()));
