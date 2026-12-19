@@ -1,9 +1,8 @@
 # Functional Effects Suite
-
-<p align="center"><img src="docs/hero.png" alt="" width="100%"></p>
-
 Free, open-source visual effects plugins for After Effects and OFX hosts.
 Each plugin runs fully locally: no network, no licensing.
+
+<p align="center"><img src="docs/hero.png" alt="" width="100%"></p>
 
 ## Effects
 
