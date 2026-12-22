@@ -200,7 +200,7 @@ namespace functional_fx_suite::effects::flowvectors
                     break;
                 case color_mode::direction:
                     // y up, so the hue turns the way the drawn line does on screen
-                    return core::color::hsv_to_rgb(std::atan2(-m[1], m[0]) / (2.0 * std::numbers::pi), 1.0, 1.0);
+                    return core::color::hsv_to_rgb(std::atan2(-m[1], m[0]) / (2.0 * std::numbers::pi), 1.0f, 1.0f);
                 case color_mode::source: {
                     const float* px = src.at(x, y);
                     const float inv = px[3] > 0.0f ? 1.0f / px[3] : 0.0f;

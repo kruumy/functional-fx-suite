@@ -121,7 +121,17 @@ namespace functional_fx_suite::core::color
     }
 
     // hue in turns; linear in saturation, so values outside 0..1 extrapolate
-    [[nodiscard]] rgb hsv_to_rgb(double hue, double saturation, double value);
+    [[nodiscard]] FFX_INLINE rgb hsv_to_rgb(double hue, float saturation, float value)
+    {
+        const float h6 = static_cast<float>(hue - std::floor(hue)) * 6.0f;
+        // the distance of the hue from a channel's primary (red 0, green 2, blue 4), in sextants
+        const auto channel = [&](float primary) {
+            const float d = std::abs(h6 - primary);
+            const float pure = std::clamp(2.0f - std::min(d, 6.0f - d), 0.0f, 1.0f);
+            return value * (1.0f - (saturation * (1.0f - pure)));
+        };
+        return {channel(0.0f), channel(2.0f), channel(4.0f)};
+    }
 
     // HSV hue rotation by `turns`, rescaled to keep the positive sat_luma
     [[nodiscard]] rgb hue_shift_preserve_luma(const rgb& c, float turns);

@@ -1,10 +1,10 @@
 #include "effects/warppuddle.hpp"
+#include "core/fastmath.hpp"
 #include "core/mask.hpp"
 #include "core/warp.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 
 namespace functional_fx_suite::effects::warppuddle
 {
@@ -80,9 +80,9 @@ namespace functional_fx_suite::effects::warppuddle
             // waves fade in across the inner softness band and out across the outer one (ncos ramp)
             const double ramp = std::clamp(
                 std::min((dist - inner_start) * (0.5 / inner_soft), (outer_end - dist) * (0.5 / outer_soft)), 0.0, 0.5);
-            const double fade = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * ramp);
+            const double fade = 0.5 - 0.5 * core::fastmath::cos_turns(static_cast<float>(ramp));
             const double len = std::sqrt((d[0] * d[0]) + (d[1] * d[1]));
-            const double wave = std::sin(2.0 * std::numbers::pi * (freq * dist - phase)) * amplitude * fade *
+            const double wave = core::fastmath::sin_turns(freq * dist - phase) * amplitude * fade *
                                 core::warp::matte(matte.view(), x, y);
             const double k = len > 0.0 ? wave / len : 0.0;
             return core::warp::vec2{d[0] * k + xy[0] * z, d[1] * k + xy[1] * z};
