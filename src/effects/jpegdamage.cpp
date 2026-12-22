@@ -118,9 +118,9 @@ namespace functional_fx_suite::effects::jpegdamage
     {
         const block& b = basis();
         // rows of the transform as vectors: a row of the product is the sum of the other's rows times its values
-        std::array<f8, N> left;
-        std::array<f8, N> right;
-        std::array<f8, N> rows;
+        core::simd::array<f8, N> left;
+        core::simd::array<f8, N> right;
+        core::simd::array<f8, N> rows;
         for (int i = 0; i < N; ++i)
         {
             left[i] = right[i] = core::simd::load8(b.data() + (static_cast<std::ptrdiff_t>(i) * N));

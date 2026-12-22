@@ -81,7 +81,7 @@ namespace functional_fx_suite::core::fft
     }
 
     // the radix-P transform of x, in place
-    template <int P, bool INVERSE> FFX_INLINE static void butterfly(std::array<lanes, P>& x)
+    template <int P, bool INVERSE> FFX_INLINE static void butterfly(simd::array<lanes, P>& x)
     {
         if constexpr (P == 2)
         {
@@ -138,7 +138,7 @@ namespace functional_fx_suite::core::fft
     {
         for (int k = 0; k < m; ++k)
         {
-            std::array<lanes, P> w;
+            simd::array<lanes, P> w;
             for (int j = 1; j < P; ++j)
             {
                 const complex t = twiddles[(k * (P - 1)) + j - 1];
@@ -149,7 +149,7 @@ namespace functional_fx_suite::core::fft
             const std::ptrdiff_t step = static_cast<std::ptrdiff_t>(m) * s;
             for (int q = 0; q < s; ++q)
             {
-                std::array<lanes, P> x;
+                simd::array<lanes, P> x;
                 for (int j = 0; j < P; ++j)
                 {
                     x[j] = from[q + (j * step)];
@@ -226,8 +226,8 @@ namespace functional_fx_suite::core::fft
         for (int y = 0; y < rows; y += LANES)
         {
             const lanes* block = grid + (static_cast<std::ptrdiff_t>(y / LANES) * w);
-            std::array<simd::f8, LANES> re;
-            std::array<simd::f8, LANES> im;
+            simd::array<simd::f8, LANES> re;
+            simd::array<simd::f8, LANES> im;
             for (int l = 0; l < LANES; ++l)
             {
                 const lanes& v = block[frequency(b, l, opposite, w)];
@@ -254,8 +254,8 @@ namespace functional_fx_suite::core::fft
         for (int y = y_begin; y < y_end; y += LANES)
         {
             lanes* block = grid + (static_cast<std::ptrdiff_t>(y / LANES) * w);
-            std::array<simd::f8, LANES> re{};
-            std::array<simd::f8, LANES> im{};
+            simd::array<simd::f8, LANES> re{};
+            simd::array<simd::f8, LANES> im{};
             for (int i = 0; i < std::min(LANES, y_end - y); ++i)
             {
                 re[i] = column[y + i].re;

@@ -53,7 +53,7 @@ namespace functional_fx_suite::core::blur
         using simd::f8;
         alignas(32) static constexpr float ZERO[LANES]{};
         const f8 inv = simd::splat8(1.0f / static_cast<float>((2.0 * radius) + 1.0 + (2.0 * part)));
-        std::array<f8, 4> sum{};
+        simd::array<f8, 4> sum{};
         const auto at = [&](int i) { return src + (static_cast<std::ptrdiff_t>(i) * LANES); };
         for (int k = 0; k <= radius && k < n; ++k)
         {

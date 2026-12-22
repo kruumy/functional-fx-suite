@@ -109,6 +109,23 @@ namespace functional_fx_suite::core::simd
     using f8 = vec<float, 8>;
     using i8 = vec<std::int32_t, 8>;
 
+    // N vectors, or structs of them. Never put the 8-wide ones in std::array or another standard type: Microsoft's
+    // headers pack their members to 8 bytes, but the compiler still reads and writes the vectors as aligned to 32.
+    template <class T, int N> struct array
+    {
+        T v[N];
+
+        FFX_INLINE T& operator[](int i)
+        {
+            return v[i];
+        }
+        FFX_INLINE const T& operator[](int i) const
+        {
+            return v[i];
+        }
+    };
+    static_assert(alignof(array<f8, 2>) == alignof(f8));
+
     FFX_INLINE f4 load4(const float* p)
     {
         f4 v;
@@ -178,7 +195,7 @@ namespace functional_fx_suite::core::simd
     }
 
     // turns 8 rows of 8 into 8 columns
-    FFX_INLINE void transpose8(std::array<f8, 8>& r)
+    FFX_INLINE void transpose8(array<f8, 8>& r)
     {
 #if FFX_VECTOR_TYPES
         const f8 a0 = __builtin_shufflevector(r[0], r[1], 0, 8, 1, 9, 4, 12, 5, 13);
