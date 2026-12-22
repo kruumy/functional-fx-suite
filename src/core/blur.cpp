@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace functional_fx_suite::core::blur
 {
@@ -37,61 +38,55 @@ namespace functional_fx_suite::core::blur
     // running sums, and few enough that both copies of a line block stay in the L2 cache
     static constexpr int LANES = 32;
 
+    // three box passes; past its radius each box has one more pixel on either side that counts for `part` of the others
+    struct boxes
+    {
+        radii radius{};
+        float part = 0;
+    };
+
     // one box pass over n steps of LANES independent floats, zero outside [0, n)
-    FFX_INLINE void box_pass(const float* src, float* dst, int n, int radius)
+    template <bool PARTIAL> FFX_INLINE void box_pass(const float* src, float* dst, int n, int radius, float part)
     {
         using simd::f8;
         alignas(32) static constexpr float ZERO[LANES]{};
-        const f8 inv = simd::splat8(1.0f / static_cast<float>((2.0 * radius) + 1.0));
-        f8 s0{};
-        f8 s1{};
-        f8 s2{};
-        f8 s3{};
-        const auto add = [&](const float* enter, const float* leave) {
-            s0 += simd::load8(enter) - simd::load8(leave);
-            s1 += simd::load8(enter + 8) - simd::load8(leave + 8);
-            s2 += simd::load8(enter + 16) - simd::load8(leave + 16);
-            s3 += simd::load8(enter + 24) - simd::load8(leave + 24);
-        };
+        const f8 inv = simd::splat8(1.0f / static_cast<float>((2.0 * radius) + 1.0 + (2.0 * part)));
+        std::array<f8, 4> sum{};
+        const auto at = [&](int i) { return src + (static_cast<std::ptrdiff_t>(i) * LANES); };
         for (int k = 0; k <= radius && k < n; ++k)
         {
-            add(src + (static_cast<std::ptrdiff_t>(k) * LANES), ZERO);
-        }
-        const auto run = [&](int begin, int end, bool enters, bool leaves) {
-            const float* enter = src + (static_cast<std::ptrdiff_t>(begin) + radius + 1) * LANES;
-            const float* leave = src + (static_cast<std::ptrdiff_t>(begin) - radius) * LANES;
-            float* d = dst + (static_cast<std::ptrdiff_t>(begin) * LANES);
-            for (int i = begin; i < end; ++i, enter += LANES, leave += LANES, d += LANES)
+            for (int v = 0; v < 4; ++v)
             {
-                simd::store8(d, s0 * inv);
-                simd::store8(d + 8, s1 * inv);
-                simd::store8(d + 16, s2 * inv);
-                simd::store8(d + 24, s3 * inv);
-                add(enters ? enter : ZERO, leaves ? leave : ZERO);
+                sum[v] += simd::load8(at(k) + (v * 8));
             }
-        };
-        // pixels stop entering at n - radius - 1 and start leaving at radius
-        const int last_enter = std::max(0, n - radius - 1);
-        const int first_leave = std::min(n, radius);
-        const int a = std::min(last_enter, first_leave);
-        const int b = std::max(last_enter, first_leave);
-        run(0, a, true, false);
-        if (last_enter > first_leave)
-        {
-            run(a, b, true, true);
         }
-        else
+        for (int i = 0; i < n; ++i, dst += LANES)
         {
-            run(a, b, false, false);
+            const float* enter = i < n - radius - 1 ? at(i + radius + 1) : ZERO;
+            const float* leave = i >= radius ? at(i - radius) : ZERO;
+            const float* before = i > radius ? at(i - radius - 1) : ZERO;
+            for (int v = 0; v < 4; ++v)
+            {
+                const f8 in = simd::load8(enter + (v * 8));
+                if constexpr (PARTIAL)
+                {
+                    simd::store8(dst + (v * 8), (sum[v] + ((in + simd::load8(before + (v * 8))) * part)) * inv);
+                }
+                else
+                {
+                    simd::store8(dst + (v * 8), sum[v] * inv);
+                }
+                sum[v] += in - simd::load8(leave + (v * 8));
+            }
         }
-        run(b, n, false, true);
     }
 
     // blurs `count` lines of n pixels, `line_step` floats apart, pixels `pixel_step` floats apart, `ch` channels each
     static void blur_lines(const float* src, std::ptrdiff_t src_line, std::ptrdiff_t src_pixel, float* dst,
-                           std::ptrdiff_t dst_line, std::ptrdiff_t dst_pixel, int count, int n, int ch, radii r,
-                           edge mode)
+                           std::ptrdiff_t dst_line, std::ptrdiff_t dst_pixel, int count, int n, int ch,
+                           const boxes& by, edge mode)
     {
+        radii r = by.radius;
         if (mode == edge::reflect)
         {
             // three boxes this much longer than the mirrored line leave under 1/4000 of its contrast; longer ones only
@@ -99,7 +94,8 @@ namespace functional_fx_suite::core::blur
             std::ranges::for_each(r, [n](int& v) { v = static_cast<int>(std::min<long long>(v, 16LL * n)); });
         }
         // reflected edges: pad each line with mirrored pixels so the boxes never read past them
-        const int pad = mode == edge::reflect ? r[0] + r[1] + r[2] : 0;
+        const int parts = by.part > 0.0f ? 3 : 0;
+        const int pad = mode == edge::reflect ? r[0] + r[1] + r[2] + parts : 0;
         const int padded = n + (2 * pad);
         const int per_block = LANES / ch;
         const int used = per_block * ch;
@@ -158,9 +154,18 @@ namespace functional_fx_suite::core::blur
                         std::fill(d + (static_cast<std::ptrdiff_t>(lines) * ch), d + LANES, 0.0f);
                     }
                 }
-                box_pass(a.data(), b.data(), padded, r[0]);
-                box_pass(b.data(), a.data(), padded, r[1]);
-                box_pass(a.data(), b.data(), padded, r[2]);
+                if (parts > 0)
+                {
+                    box_pass<true>(a.data(), b.data(), padded, r[0], by.part);
+                    box_pass<true>(b.data(), a.data(), padded, r[1], by.part);
+                    box_pass<true>(a.data(), b.data(), padded, r[2], by.part);
+                }
+                else
+                {
+                    box_pass<false>(a.data(), b.data(), padded, r[0], 0.0f);
+                    box_pass<false>(b.data(), a.data(), padded, r[1], 0.0f);
+                    box_pass<false>(a.data(), b.data(), padded, r[2], 0.0f);
+                }
                 float* d_block = dst + (first * dst_line);
                 const float* out = b.data() + (static_cast<std::ptrdiff_t>(pad) * LANES);
                 for (int i = 0; i < n; ++i, out += LANES)
@@ -253,11 +258,11 @@ namespace functional_fx_suite::core::blur
                         std::fill(o + to(k), o + LANES, 0.0f);
                     }
                 };
-                box_pass(one.data(), two.data(), n, r[0]);
+                box_pass<false>(one.data(), two.data(), n, r[0], 0.0f);
                 trim(two.data());
-                box_pass(two.data(), one.data(), n, r[1]);
+                box_pass<false>(two.data(), one.data(), n, r[1], 0.0f);
                 trim(one.data());
-                box_pass(one.data(), two.data(), n, r[2]);
+                box_pass<false>(one.data(), two.data(), n, r[2], 0.0f);
                 for (int k = 0; k < n; ++k)
                 {
                     const float* o = two.data() + (static_cast<std::ptrdiff_t>(k) * LANES);
@@ -274,6 +279,253 @@ namespace functional_fx_suite::core::blur
         parallel::for_range(0, blocks, pass);
     }
 
+    static double variance(const radii& r)
+    {
+        double sum = 0.0;
+        for (const int k : r)
+        {
+            sum += k * (k + 1.0) / 3.0;
+        }
+        return sum;
+    }
+
+    // the shares of four values one apart, the second at 0, in a smooth curve through them (Catmull-Rom) at t in [0, 1]
+    static std::array<double, 4> curve_shares(double t)
+    {
+        return {0.5 * t * ((2.0 - t) * t - 1.0), 0.5 * ((t * t * ((3.0 * t) - 5.0)) + 2.0),
+                0.5 * t * (((4.0 - (3.0 * t)) * t) + 1.0), 0.5 * t * t * (t - 1.0)};
+    }
+
+    // the same for the cubic through all four, which also reaches past the outer ones
+    static std::array<double, 4> cubic_shares(double t)
+    {
+        return {-t * (t - 1.0) * (t - 2.0) / 6.0, (t + 1.0) * (t - 1.0) * (t - 2.0) / 2.0,
+                -(t + 1.0) * t * (t - 2.0) / 2.0, (t + 1.0) * t * (t - 1.0) / 6.0};
+    }
+
+    // one axis of a blur that runs on fewer, wider cells: what a wide blur leaves is so smooth that a curve through
+    // values a fraction of its standard deviation apart meets the real ones
+    struct axis
+    {
+        int pixels = 0;
+        int cells = 0;
+        std::vector<int> first;    // pixel of each cell, and one past the last cell's last
+        std::vector<float> weight; // of the pixels of each cell, `stride` per cell, summing to 1
+        int stride = 1;
+        std::vector<int> from; // the first of the four cells each pixel's curve goes through, and their shares
+        std::vector<std::array<float, 4>> shares;
+        boxes by;
+
+        axis(int n, const radii& r, edge mode) : pixels(n), cells(n)
+        {
+            constexpr double CELLS_PER_DEVIATION = 12.0;
+            const double full = variance(r);
+            const double wide = std::floor(std::sqrt(full) / CELLS_PER_DEVIATION);
+            if (wide >= 2.0)
+            {
+                // cells that end where the image does, so its edges mean the same to them
+                constexpr int FEWEST = 8;
+                cells = std::clamp(static_cast<int>(std::ceil(n / wide)), std::min(FEWEST, n), n);
+            }
+            if (cells == n)
+            {
+                by.radius = r;
+                return;
+            }
+            const double size = static_cast<double>(n) / cells;
+            stride = static_cast<int>(size) + 2;
+            first.resize(static_cast<std::size_t>(cells));
+            weight.assign(static_cast<std::size_t>(cells) * stride, 0.0f);
+            // averaging into cells blurs a little too, which the boxes leave out
+            double extra = 0.0;
+            for (int c = 0; c < cells; ++c)
+            {
+                const double begin = c * size;
+                const double end = begin + size;
+                const int p0 = std::min(static_cast<int>(begin), n - 1);
+                first[static_cast<std::size_t>(c)] = p0;
+                for (int k = 0; k < stride && p0 + k < n; ++k)
+                {
+                    const double part = std::max(0.0, std::min(end, p0 + k + 1.0) - std::max(begin, p0 + k + 0.0)) / size;
+                    weight[(static_cast<std::size_t>(c) * stride) + k] = static_cast<float>(part);
+                    const double away = p0 + k + 0.5 - (begin + (size / 2.0));
+                    extra += part * away * away / cells;
+                }
+            }
+            from.resize(static_cast<std::size_t>(n));
+            shares.resize(static_cast<std::size_t>(n));
+            for (int p = 0; p < n; ++p)
+            {
+                const double at = ((p + 0.5) / size) - 0.5;
+                const int c = static_cast<int>(std::floor(at)) - 1;
+                const int start = std::clamp(c, 0, cells - 4);
+                std::array<double, 4> share{};
+                if (start == c)
+                {
+                    share = curve_shares(at - c - 1);
+                }
+                else if (mode == edge::reflect)
+                {
+                    const std::array<double, 4> all = curve_shares(at - c - 1);
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        int cell = c + k;
+                        static_cast<void>(sample::resolve(cell, 0, cells, sample::wrap::reflect));
+                        share[static_cast<std::size_t>(cell - start)] += all[k];
+                    }
+                }
+                else
+                {
+                    share = cubic_shares(at - start - 1);
+                }
+                from[static_cast<std::size_t>(p)] = start;
+                std::ranges::transform(share, shares[static_cast<std::size_t>(p)].begin(),
+                                       [](double v) { return static_cast<float>(v); });
+            }
+            const double each = std::max((full - extra) / (size * size), 0.0) / 3.0;
+            const double whole = std::floor((std::sqrt((12.0 * each) + 1.0) - 1.0) / 2.0);
+            const double next = whole + 1.0;
+            by.radius.fill(static_cast<int>(whole));
+            by.part =
+                static_cast<float>(((2.0 * whole) + 1.0) * ((whole * next) - (3.0 * each)) / (6.0 * (each - (next * next))));
+        }
+        [[nodiscard]] bool coarse() const
+        {
+            return cells < pixels;
+        }
+        [[nodiscard]] bool blurs() const
+        {
+            return by.radius[2] > 0 || by.part > 0.0f;
+        }
+    };
+
+    // the pixels of a row averaged into cells, CH channels each
+    template <int CH> FFX_INLINE void shrink_row(const axis& a, const float* src, float* dst)
+    {
+        for (int c = 0; c < a.cells; ++c)
+        {
+            const float* s = src + (static_cast<std::ptrdiff_t>(a.first[static_cast<std::size_t>(c)]) * CH);
+            const float* w = a.weight.data() + (static_cast<std::ptrdiff_t>(c) * a.stride);
+            const int n = std::min(a.stride, a.pixels - a.first[static_cast<std::size_t>(c)]);
+            std::array<float, CH> sum{};
+            for (int k = 0; k < n; ++k)
+            {
+                for (int ch = 0; ch < CH; ++ch)
+                {
+                    sum[ch] += s[(k * CH) + ch] * w[k];
+                }
+            }
+            std::copy_n(sum.data(), CH, dst + (static_cast<std::ptrdiff_t>(c) * CH));
+        }
+    }
+
+    // and back: a curve through the cells
+    template <int CH> FFX_INLINE void stretch_row(const axis& a, const float* src, float* dst, int step)
+    {
+        const int* from = a.from.data();
+        const std::array<float, 4>* shares = a.shares.data();
+        for (int x = 0; x < a.pixels; ++x, dst += step)
+        {
+            const float* s = src + (static_cast<std::ptrdiff_t>(from[x]) * CH);
+            const std::array<float, 4>& w = shares[x];
+            if constexpr (CH == 4)
+            {
+                simd::store4(dst, (simd::load4(s) * w[0]) + (simd::load4(s + 4) * w[1]) + (simd::load4(s + 8) * w[2]) +
+                                      (simd::load4(s + 12) * w[3]));
+            }
+            else
+            {
+                for (int ch = 0; ch < CH; ++ch)
+                {
+                    dst[ch] = (s[ch] * w[0]) + (s[CH + ch] * w[1]) + (s[(2 * CH) + ch] * w[2]) +
+                              (s[(3 * CH) + ch] * w[3]);
+                }
+            }
+        }
+    }
+
+    template <int CH>
+    static void gaussian_coarse(const image& src, const image& dst, const axis& ax, const axis& ay, edge mode)
+    {
+        const rect& b = dst.bounds;
+        const int row = ax.cells * CH;
+        const memory::scratch<float> small(static_cast<std::size_t>(row) * ay.cells);
+        parallel::for_range(0, ay.cells, [&](int begin, int end) {
+            const std::ptrdiff_t width = static_cast<std::ptrdiff_t>(ax.pixels) * CH;
+            const memory::scratch<float> mean(static_cast<std::size_t>(width));
+            for (int c = begin; c < end; ++c)
+            {
+                float* to = small.data() + (static_cast<std::ptrdiff_t>(c) * row);
+                float* m = ax.coarse() ? mean.data() : to;
+                std::fill_n(m, width, 0.0f);
+                const int first = ay.coarse() ? ay.first[static_cast<std::size_t>(c)] : c;
+                for (int k = 0; k < ay.stride && first + k < ay.pixels; ++k)
+                {
+                    const float w =
+                        ay.coarse() ? ay.weight[(static_cast<std::size_t>(c) * ay.stride) + k] : 1.0f;
+                    const float* s = src.at(b.x0, b.y0 + first + k);
+                    if (src.channels == CH)
+                    {
+                        for (std::ptrdiff_t i = 0; i < width; ++i)
+                        {
+                            m[i] += s[i] * w;
+                        }
+                        continue;
+                    }
+                    for (int x = 0; x < ax.pixels; ++x, s += src.channels)
+                    {
+                        for (int ch = 0; ch < CH; ++ch)
+                        {
+                            m[(x * CH) + ch] += s[ch] * w;
+                        }
+                    }
+                }
+                if (ax.coarse())
+                {
+                    shrink_row<CH>(ax, m, to);
+                }
+            }
+        });
+        float* s = small.data();
+        if (ax.blurs())
+        {
+            blur_lines(s, row, CH, s, row, CH, ay.cells, ax.cells, CH, ax.by, mode);
+        }
+        if (ay.blurs())
+        {
+            blur_lines(s, CH, row, s, CH, row, ax.cells, ay.cells, CH, ay.by, mode);
+        }
+        parallel::for_range(0, ay.pixels, [&](int begin, int end) {
+            const memory::scratch<float> line(static_cast<std::size_t>(row));
+            for (int y = begin; y < end; ++y)
+            {
+                const float* from = s + (static_cast<std::ptrdiff_t>(y) * row);
+                if (ay.coarse())
+                {
+                    const float* a = s + (static_cast<std::ptrdiff_t>(ay.from[static_cast<std::size_t>(y)]) * row);
+                    const std::array<float, 4>& w = ay.shares[static_cast<std::size_t>(y)];
+                    for (int i = 0; i < row; ++i)
+                    {
+                        line[i] = (a[i] * w[0]) + (a[i + row] * w[1]) + (a[i + (2 * row)] * w[2]) +
+                                  (a[i + (3 * row)] * w[3]);
+                    }
+                    from = line.data();
+                }
+                float* d = dst.at(b.x0, b.y0 + y);
+                if (ax.coarse())
+                {
+                    stretch_row<CH>(ax, from, d, dst.channels);
+                    continue;
+                }
+                for (int x = 0; x < ax.pixels; ++x)
+                {
+                    std::copy_n(from + (static_cast<std::ptrdiff_t>(x) * CH), CH,
+                                d + (static_cast<std::ptrdiff_t>(x) * dst.channels));
+                }
+            }
+        });
+    }
+
     void gaussian(const image& src, const image& dst, double amount_x, double amount_y, edge mode, int channels)
     {
         const rect& b = dst.bounds;
@@ -285,20 +537,29 @@ namespace functional_fx_suite::core::blur
         const radii ry = box_radii(amount_y);
         const int w = b.width();
         const int h = b.height();
+        const axis ax(w, rx, mode);
+        const axis ay(h, ry, mode);
+        if (ax.coarse() || ay.coarse())
+        {
+            constexpr std::array BY_CHANNELS{gaussian_coarse<1>, gaussian_coarse<2>, gaussian_coarse<3>,
+                                             gaussian_coarse<4>};
+            BY_CHANNELS[static_cast<std::size_t>(channels) - 1](src, dst, ax, ay, mode);
+            return;
+        }
         const float* s = src.at(b.x0, b.y0);
         std::ptrdiff_t s_stride = src.stride;
         std::ptrdiff_t s_pixel = src.channels;
         float* d = dst.at(b.x0, b.y0);
         if (rx[2] > 0)
         {
-            blur_lines(s, s_stride, s_pixel, d, dst.stride, dst.channels, h, w, channels, rx, mode);
+            blur_lines(s, s_stride, s_pixel, d, dst.stride, dst.channels, h, w, channels, ax.by, mode);
             s = d;
             s_stride = dst.stride;
             s_pixel = dst.channels;
         }
         if (ry[2] > 0)
         {
-            blur_lines(s, s_pixel, s_stride, d, dst.channels, dst.stride, w, h, channels, ry, mode);
+            blur_lines(s, s_pixel, s_stride, d, dst.channels, dst.stride, w, h, channels, ay.by, mode);
             s = d;
         }
         if (s != d)
