@@ -88,8 +88,8 @@ namespace functional_fx_suite::effects::tiltshift
         core::zdepth::composite(args, args.src, z.view(), layers,
                                 [&](const core::image& in, const core::image& out, double out_of_focus, int y_begin,
                                     int y_end) -> const core::image& {
-                                    return core::zdepth::blur_layer(in, out, width * out_of_focus,
-                                                                    width * out_of_focus, y_begin, y_end);
+                                    return core::zdepth::blur_layer(in, out, width * out_of_focus, width * out_of_focus,
+                                                                    y_begin, y_end);
                                 });
     }
 

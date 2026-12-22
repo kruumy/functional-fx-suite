@@ -1,6 +1,6 @@
 #include "core/buffer.hpp"
-#include "core/memory.hpp"
 #include "core/finite.hpp"
+#include "core/memory.hpp"
 #include "core/param_values.hpp"
 #include "effects/catalog.hpp"
 #include <algorithm>

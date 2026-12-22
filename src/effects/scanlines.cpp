@@ -126,10 +126,8 @@ namespace functional_fx_suite::effects::scanlines
                     const float gain = brightness * static_cast<float>(scale[c]);
                     for (int x = 0; x < n; ++x)
                     {
-                        const float i2 =
-                            2.0f * (core::color::gamma(level[x * 3] * gain, power) + noise[x] + offset);
-                        const float wave =
-                            0.5f + (0.5f * core::fastmath::sin_turns(across + shift[c] + (along * x)));
+                        const float i2 = 2.0f * (core::color::gamma(level[x * 3] * gain, power) + noise[x] + offset);
+                        const float wave = 0.5f + (0.5f * core::fastmath::sin_turns(across + shift[c] + (along * x)));
                         const float lines = std::clamp(wave * sharpness - (sharpness - 1.0f) * 0.5f, 0.0f, 1.0f);
                         o[x] = core::color::lerp(std::max(0.0f, i2 - 1.0f), std::min(1.0f, i2), lines);
                     }

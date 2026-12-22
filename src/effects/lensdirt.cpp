@@ -79,7 +79,6 @@ namespace functional_fx_suite::effects::lensdirt
         double specks = 0;
         double speck_size = 1;
 
-
         // the dirt, 0..1, along n pixels of row y from x0
         FFX_INLINE void row(const core::frame& f, int x0, int y, core::noise::row_noise& cache, float* out, int n) const
         {
@@ -132,8 +131,7 @@ namespace functional_fx_suite::effects::lensdirt
                         continue;
                     }
                     const double px = (c + core::noise::unit(core::noise::hash(h + 1))) * cell;
-                    const auto level =
-                        static_cast<float>(0.3 + 0.7 * core::noise::unit(core::noise::hash(h + 4)));
+                    const auto level = static_cast<float>(0.3 + 0.7 * core::noise::unit(core::noise::hash(h + 4)));
                     const double half = std::sqrt((r * r) - (dy * dy));
                     const int begin = static_cast<int>(std::clamp(std::floor((px - half - from) / step), 0.0, n + 0.0));
                     const int end =
@@ -214,8 +212,8 @@ namespace functional_fx_suite::effects::lensdirt
             {
                 for (std::size_t a = 0; a < ring_size; ++a)
                 {
-                    ring[a] = core::sample::bilinear4(dn, cx + r * turn[a][0], cy + r * turn[a][1],
-                                                      core::sample::wrap::none);
+                    ring[a] =
+                        core::sample::bilinear4(dn, cx + r * turn[a][0], cy + r * turn[a][1], core::sample::wrap::none);
                 }
                 // a running sum over the 2 * half + 1 angles around each one, wrapping round the ring
                 f4 run{};
@@ -340,13 +338,10 @@ namespace functional_fx_suite::effects::lensdirt
                     const f4 lc = l.bounds.contains(x, y) ? core::simd::load4(l.at(x, y)) * intensity : f4{};
                     const f4 fc =
                         flare.low.view_if_set() != nullptr ? core::simd::max(flare.at(x, y), f4{}) * paint : f4{};
-                    f4 fr = show == 1   ? lc + fc
-                            : show == 2 ? d
-                                        : (d * lc) + (fc * (haze + ((1.0f - haze) * d)));
+                    f4 fr = show == 1 ? lc + fc : show == 2 ? d : (d * lc) + (fc * (haze + ((1.0f - haze) * d)));
                     fr[3] = show != 0 ? 1.0f : std::min(1.0f, std::max(std::max(fr[0], fr[1]), fr[2]));
                     const f4 bg = sb.contains(x, y) ? core::simd::load4(args.src.at(x, y)) : f4{};
-                    const f4 screened =
-                        core::simd::max(bg + fr - (bg * fr), core::simd::max(bg, fr));
+                    const f4 screened = core::simd::max(bg + fr - (bg * fr), core::simd::max(bg, fr));
                     core::simd::store4(o, show != 0 || combine == 2 ? fr : combine == 1 ? bg + fr : screened);
                 }
             }

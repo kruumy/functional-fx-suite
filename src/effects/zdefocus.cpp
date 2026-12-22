@@ -220,7 +220,8 @@ namespace functional_fx_suite::effects::zdefocus
                 {
                     const core::bokeh::lens widest =
                         lens(v, args.geometry, 2.0 * width * core::zdepth::widest_focus_distance(layers));
-                    shared.emplace(in, core::bokeh::reach(widest.radius_x, widest), core::bokeh::reach(widest.radius_y, widest), edge);
+                    shared.emplace(in, core::bokeh::reach(widest.radius_x, widest),
+                                   core::bokeh::reach(widest.radius_y, widest), edge);
                 }
                 shared->run(k.view(), out, y_begin, y_end);
                 return out;
@@ -245,8 +246,8 @@ namespace functional_fx_suite::effects::zdefocus
                 {
                     for (int c = 0; c < 3; ++c)
                     {
-                        o[c] = core::color::lerp(core::color::scale_lights_offset_darks(o[c], lights, darks), src[c],
-                                                 mix);
+                        o[c] =
+                            core::color::lerp(core::color::scale_lights_offset_darks(o[c], lights, darks), src[c], mix);
                     }
                     o[3] = core::color::lerp(o[3], src[3], mix);
                     o += 4;

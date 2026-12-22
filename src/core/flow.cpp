@@ -25,8 +25,8 @@ namespace functional_fx_suite::core::flow
         {
             for (int x = 0; x < w; ++x)
             {
-                out[x] = sample::bilinear(level, b.x0 + x + 0.5 - (flow[x * 2] * kx), y + 0.5 - (flow[(x * 2) + 1] * ky),
-                                          sample::wrap::reflect)[1];
+                out[x] = sample::bilinear(level, b.x0 + x + 0.5 - (flow[x * 2] * kx),
+                                          y + 0.5 - (flow[(x * 2) + 1] * ky), sample::wrap::reflect)[1];
             }
             return;
         }

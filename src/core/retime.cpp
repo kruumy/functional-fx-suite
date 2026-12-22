@@ -110,9 +110,7 @@ namespace functional_fx_suite::core::retime
         });
         for (std::size_t k = 0; k < frames; ++k)
         {
-            const auto wanted = [&](int y) {
-                return reads[(static_cast<std::size_t>(y - b.y0) * frames) + k] != 0;
-            };
+            const auto wanted = [&](int y) { return reads[(static_cast<std::size_t>(y - b.y0) * frames) + k] != 0; };
             int y0 = b.y0;
             int y1 = b.y1;
             for (; y0 < y1 && !wanted(y0); ++y0)

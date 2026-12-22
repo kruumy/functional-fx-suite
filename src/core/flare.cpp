@@ -505,8 +505,7 @@ namespace functional_fx_suite::core::flare
             for (int ray = 0; e.shape == kind::star && ray <= p.rays; ++ray)
             {
                 const auto which = static_cast<std::uint32_t>(ray % p.rays);
-                const double length =
-                    p.rx * (1.0 - (e.vary * noise::unit(noise::combine(noise::hash(index), which))));
+                const double length = p.rx * (1.0 - (e.vary * noise::unit(noise::combine(noise::hash(index), which))));
                 p.inv_lengths.push_back(static_cast<float>(1.0 / std::max(length, 1e-6)));
             }
             const double spread = (1.0 + std::abs(e.chroma)) * (1.0 + e.softness);

@@ -101,9 +101,8 @@ namespace functional_fx_suite::effects::blurmocurves
                 // half the path this pixel's content travels between the two poses, without applying either
                 const double kf = from.z_dist * half_inv_z;
                 const double kt = to.z_dist * half_inv_z;
-                const auto dv =
-                    turn({b[0] * kt - a[0] * kf + (to.origin[0] - from.origin[0]) * half_inv_z,
-                          b[1] * kt - a[1] * kf + (to.origin[1] - from.origin[1]) * half_inv_z});
+                const auto dv = turn({b[0] * kt - a[0] * kf + (to.origin[0] - from.origin[0]) * half_inv_z,
+                                      b[1] * kt - a[1] * kf + (to.origin[1] - from.origin[1]) * half_inv_z});
                 xy0 = {xy[0] - dv[0], xy[1] - dv[1]};
                 xy1 = {xy[0] + dv[0], xy[1] + dv[1]};
             }
@@ -113,9 +112,9 @@ namespace functional_fx_suite::effects::blurmocurves
                 xy0 = {a[0] * from.z_dist + from.origin[0], a[1] * from.z_dist + from.origin[1]};
                 xy1 = {b[0] * to.z_dist + to.origin[0], b[1] * to.z_dist + to.origin[1]};
             }
-            core::simd::store4(dst.at(x, y),
-                               core::warp::line(src, core::warp::to_px(f, xy0), core::warp::to_px(f, xy1), e0, e1, res) *
-                                   brightness);
+            core::simd::store4(
+                dst.at(x, y),
+                core::warp::line(src, core::warp::to_px(f, xy0), core::warp::to_px(f, xy1), e0, e1, res) * brightness);
         });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),

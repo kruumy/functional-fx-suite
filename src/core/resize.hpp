@@ -11,8 +11,8 @@ namespace functional_fx_suite::core::resize
     class axis
     {
       public:
-        // at least four cells, or as many as pixels, which resizes nothing; `mirrored`: what stretch() sees past the edges, else it
-        // carries on as inside
+        // at least four cells, or as many as pixels, which resizes nothing; `mirrored`: what stretch() sees past the
+        // edges, else it carries on as inside
         axis(int pixels, int cells, bool mirrored);
 
         [[nodiscard]] bool resizes() const

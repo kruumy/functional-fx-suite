@@ -4,12 +4,12 @@
 #include "core/color.hpp"
 #include "core/edges.hpp"
 #include "core/mask.hpp"
-#include "core/noise.hpp"
 #include "core/memory.hpp"
-#include "core/rows.hpp"
-#include "core/simd.hpp"
+#include "core/noise.hpp"
 #include "core/rays.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 

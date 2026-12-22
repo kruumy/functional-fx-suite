@@ -636,10 +636,11 @@ namespace functional_fx_suite::hosts::ofx::plugin
         const input mask = optional_input(MASK_CLIP, fx.mask_input);
         const input background = optional_input(BACKGROUND_CLIP, fx.background_input);
         const pixels::host_image target = dst_image.describe();
-        // rendered into the host's image where its pixels allow
+        // rendered into the host's image where its pixels allow, unless it is the source's too
         core::buffer rendered;
         core::image dst = pixels::view(target);
-        const bool in_place = dst.data != nullptr && window.intersected(dst.bounds) == window;
+        const bool in_place =
+            dst.data != nullptr && dst.data != src.view().data && window.intersected(dst.bounds) == window;
         if (in_place)
         {
             dst.data = dst.at(window.x0, window.y0);

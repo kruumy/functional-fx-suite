@@ -1,6 +1,6 @@
 #include "core/blur.hpp"
-#include "core/memory.hpp"
 #include "core/buffer.hpp"
+#include "core/memory.hpp"
 #include "core/parallel.hpp"
 #include "core/resize.hpp"
 #include "core/rows.hpp"
@@ -86,8 +86,8 @@ namespace functional_fx_suite::core::blur
     // blurs `count` lines of n pixels, `line_step` floats apart, pixels `pixel_step` floats apart, `ch` channels each;
     // `keep_last` leaves the last of four as dst has it
     static void blur_lines(const float* src, std::ptrdiff_t src_line, std::ptrdiff_t src_pixel, float* dst,
-                           std::ptrdiff_t dst_line, std::ptrdiff_t dst_pixel, int count, int n, int ch,
-                           const boxes& by, edge mode, bool keep_last)
+                           std::ptrdiff_t dst_line, std::ptrdiff_t dst_pixel, int count, int n, int ch, const boxes& by,
+                           edge mode, bool keep_last)
     {
         radii r = by.radius;
         if (mode == edge::reflect)
@@ -221,7 +221,8 @@ namespace functional_fx_suite::core::blur
         const int w = b.width();
         const int h = b.height();
         const radii r = split(total);
-        // steps run down the rows, or along x for a horizontal streak; `slant` is how far a line moves sideways per step
+        // steps run down the rows, or along x for a horizontal streak; `slant` is how far a line moves sideways per
+        // step
         const bool across = dy == 0;
         const int slant = across ? 0 : dx * dy;
         const int n = across ? w : h;
@@ -313,8 +314,8 @@ namespace functional_fx_suite::core::blur
         const double next = whole + 1.0;
         boxes b;
         b.radius.fill(static_cast<int>(whole));
-        b.part =
-            static_cast<float>(((2.0 * whole) + 1.0) * ((whole * next) - (3.0 * each)) / (6.0 * (each - (next * next))));
+        b.part = static_cast<float>(((2.0 * whole) + 1.0) * ((whole * next) - (3.0 * each)) /
+                                    (6.0 * (each - (next * next))));
         return b;
     }
 
@@ -377,7 +378,6 @@ namespace functional_fx_suite::core::blur
         return wide >= 2.0 ? std::clamp(static_cast<int>(std::ceil(pixels / wide)), std::min(FEWEST, pixels), pixels)
                            : pixels;
     }
-
 
     void gaussian(const image& src, const image& dst, double amount_x, double amount_y, edge mode, int channels)
     {

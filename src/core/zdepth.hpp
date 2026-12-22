@@ -55,8 +55,8 @@ namespace functional_fx_suite::core::zdepth
         return std::max(focus_distance(s, 0.0), focus_distance(s, 1.0));
     }
 
-    // defocuses rows [y_begin, y_end) of `in` by its distance outside the focus zone into `out` (same bounds) and returns
-    // `out`, or `in` when there is nothing to do; rows outside that range don't matter
+    // defocuses rows [y_begin, y_end) of `in` by its distance outside the focus zone into `out` (same bounds) and
+    // returns `out`, or `in` when there is nothing to do; rows outside that range don't matter
     using defocus_fn =
         std::function<const image&(const image& in, const image& out, double out_of_focus, int y_begin, int y_end)>;
 
@@ -66,5 +66,6 @@ namespace functional_fx_suite::core::zdepth
                    const defocus_fn& defocus);
 
     // a defocus_fn's work with a gaussian blur, edges reflected
-    const image& blur_layer(const image& in, const image& out, double amount_x, double amount_y, int y_begin, int y_end);
+    const image& blur_layer(const image& in, const image& out, double amount_x, double amount_y, int y_begin,
+                            int y_end);
 } // namespace functional_fx_suite::core::zdepth

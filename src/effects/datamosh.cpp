@@ -2,10 +2,10 @@
 #include "core/blur.hpp"
 #include "core/flow.hpp"
 #include "core/mask.hpp"
-#include "core/rows.hpp"
-#include "core/simd.hpp"
 #include "core/retime.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>

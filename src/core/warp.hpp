@@ -375,8 +375,8 @@ namespace functional_fx_suite::core::warp
     // gradient of lens() at (x, y) clamped into its bounds, y up
     [[nodiscard]] vec2 lens_gradient(const image& lens, int x, int y);
 
-    // how far the distort effects move each output pixel (and one more column and row) at Amount 1, in pixels, 2 channels:
-    // the lens gradient times `rel` per axis, turned, times the matte
+    // how far the distort effects move each output pixel (and one more column and row) at Amount 1, in pixels, 2
+    // channels: the lens gradient times `rel` per axis, turned, times the matte
     [[nodiscard]] buffer offsets(const render_args& args, const image& lens, const vec2& rel, const rotation& turn,
                                  const image& matte);
 

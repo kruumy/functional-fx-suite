@@ -317,8 +317,8 @@ namespace functional_fx_suite::effects::jpegdamage
                         sum[1] += px[1];
                         sum[2] += px[2];
                     }
-                    const float k =
-                        255.0f / (static_cast<float>(line.end - line.begin) * static_cast<float>(column.end - column.begin));
+                    const float k = 255.0f / (static_cast<float>(line.end - line.begin) *
+                                              static_cast<float>(column.end - column.begin));
                     const float r = sum[0] * k;
                     const float gr = sum[1] * k;
                     const float b = sum[2] * k;

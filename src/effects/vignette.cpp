@@ -84,7 +84,8 @@ namespace functional_fx_suite::effects::vignette
             const auto ellipses = static_cast<float>(ellipse_amount);
             const auto start = static_cast<float>(inner);
             // without softness the edge is a step
-            const float slope = softness != 0.0 ? static_cast<float>(1.0 / softness) : std::numeric_limits<float>::max();
+            const float slope =
+                softness != 0.0 ? static_cast<float>(1.0 / softness) : std::numeric_limits<float>::max();
             const auto curve = static_cast<float>(smooth_curve);
             for (int i = 0; i < n; ++i)
             {
@@ -199,9 +200,8 @@ namespace functional_fx_suite::effects::vignette
                 switch (mode)
                 {
                 case 1:
-                    combine([&](float sc, float col, float g) {
-                        return sc * core::color::lerp(1.0f, col, opacity * g);
-                    });
+                    combine(
+                        [&](float sc, float col, float g) { return sc * core::color::lerp(1.0f, col, opacity * g); });
                     break;
                 case 2:
                     combine([&](float sc, float col, float g) { return sc + (col * (opacity * g)); });

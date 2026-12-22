@@ -1,11 +1,11 @@
 #include "effects/liquidglass.hpp"
 #include "core/blur.hpp"
-#include "core/fastmath.hpp"
 #include "core/buffer.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/rows.hpp"
-#include "core/simd.hpp"
 #include "core/sample.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -159,7 +159,8 @@ namespace functional_fx_suite::effects::liquidglass
                     row[x] = c[i] + ((c[i + 1] - c[i]) * share_of[x]);
                 }
             };
-            std::array<float*, 3> row{store.data(), store.data() + w, store.data() + (static_cast<std::ptrdiff_t>(w) * 2)};
+            std::array<float*, 3> row{store.data(), store.data() + w,
+                                      store.data() + (static_cast<std::ptrdiff_t>(w) * 2)};
             read(y_begin - 1, row[0]);
             read(y_begin, row[1]);
             for (int y = y_begin; y < y_end; ++y)

@@ -1,8 +1,8 @@
 #include "effects/digitize.hpp"
 #include "core/blur.hpp"
 #include "core/color.hpp"
-#include "core/mask.hpp"
 #include "core/fastmath.hpp"
+#include "core/mask.hpp"
 #include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
@@ -430,8 +430,8 @@ namespace functional_fx_suite::effects::digitize
                     wavy_lines.row(px, py, line, w);
                     for (int x = 0; x < w; ++x)
                     {
-                        const f4 s = straight(
-                            core::sample::bilinear4(*waves, px[x], py[x], core::sample::wrap::reflect));
+                        const f4 s =
+                            straight(core::sample::bilinear4(*waves, px[x], py[x], core::sample::wrap::reflect));
                         // the frame's brightness in lines, recolored to Color at the same luma
                         const float l = core::color::luma(s[0], s[1], s[2]) * line[x];
                         const float a = s[3] * strength[1];
@@ -465,7 +465,9 @@ namespace functional_fx_suite::effects::digitize
                 float* d = dst.at(dst.bounds.x0, y);
                 if (shown != view::result)
                 {
-                    std::copy_n(shown == view::pixelation ? p_layer : shown == view::wavy ? w_layer : h_layer,
+                    std::copy_n(shown == view::pixelation ? p_layer
+                                : shown == view::wavy     ? w_layer
+                                                          : h_layer,
                                 static_cast<std::ptrdiff_t>(w) * 4, d);
                     continue;
                 }

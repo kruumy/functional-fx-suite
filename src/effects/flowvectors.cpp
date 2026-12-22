@@ -348,7 +348,8 @@ namespace functional_fx_suite::effects::flowvectors
                             {
                                 if (reaches(points[(static_cast<std::size_t>(jj) * ni) + ii]))
                                 {
-                                    strokes_at(i0 + ii, j0 + jj, [&](const stroke& s) FFX_INLINE_LAMBDA { draw(li, s, y0, y1); });
+                                    strokes_at(i0 + ii, j0 + jj,
+                                               [&](const stroke& s) FFX_INLINE_LAMBDA { draw(li, s, y0, y1); });
                                 }
                             }
                         }

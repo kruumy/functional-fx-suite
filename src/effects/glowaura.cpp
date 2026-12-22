@@ -100,8 +100,8 @@ namespace functional_fx_suite::effects::glowaura
             shown.reset(b, 4);
         }
         const core::buffer pic = core::buffer::uninitialized(b, 1);
-        const float below = core::color::luma(static_cast<float>(th[0]), static_cast<float>(th[1]),
-                                              static_cast<float>(th[2]));
+        const float below =
+            core::color::luma(static_cast<float>(th[0]), static_cast<float>(th[1]), static_cast<float>(th[2]));
         core::rows::each(b, [&](int y) {
             const float* c = s.view().at(b.x0, y);
             float* d = pic.view().at(b.x0, y);

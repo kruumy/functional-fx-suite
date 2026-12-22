@@ -132,8 +132,9 @@ namespace functional_fx_suite::tools::fxbench
 
     static double noise_at(int x, int y, int frame)
     {
-        return core::noise::signed_unit(core::noise::combine(core::noise::combine(static_cast<std::uint32_t>(frame), static_cast<std::uint32_t>(x)),
-                                   static_cast<std::uint32_t>(y)));
+        return core::noise::signed_unit(
+            core::noise::combine(core::noise::combine(static_cast<std::uint32_t>(frame), static_cast<std::uint32_t>(x)),
+                                 static_cast<std::uint32_t>(y)));
     }
 
     // soft shapes, hard edges, fine noise, super-whites and partly transparent areas, `frame` frames from now
@@ -154,7 +155,8 @@ namespace functional_fx_suite::tools::fxbench
                 const double bars = std::sin(u * 60.0 + v * 25.0) > 0.4 ? 0.25 : 0.0;
                 const double grain = noise_at(x - r.x0, y - r.y0, frame) * 0.06;
                 const double soft = core::noise::fbm_2d(7, (u + drift) * 9.0, v * 9.0, 4);
-                const double alpha = std::clamp(1.4 - 1.2 * std::hypot((u - 0.5) * 1.6, (v - 0.5 * h / w) * 2.2), 0.0, 1.0);
+                const double alpha =
+                    std::clamp(1.4 - 1.2 * std::hypot((u - 0.5) * 1.6, (v - 0.5 * h / w) * 2.2), 0.0, 1.0);
                 float* p = out.view().at(x, y);
                 p[0] = static_cast<float>((0.1 + 0.5 * soft + spot + lamp + bars * 0.5 + grain) * alpha);
                 p[1] = static_cast<float>((0.15 + 0.4 * soft + 0.7 * spot + lamp * 0.8 + grain) * alpha);
@@ -203,7 +205,8 @@ namespace functional_fx_suite::tools::fxbench
                     }
                 }
                 c.values.set(i, v);
-                c.mask = p.name.find("mask") != std::string_view::npos || p.name.find("matte") != std::string_view::npos;
+                c.mask =
+                    p.name.find("mask") != std::string_view::npos || p.name.find("matte") != std::string_view::npos;
                 out.push_back(std::move(c));
             };
             switch (p.kind)
@@ -282,9 +285,8 @@ namespace functional_fx_suite::tools::fxbench
         for (const core::effect* fx : effects::catalog::all())
         {
             const std::string_view name = fx->match_name;
-            if (!o.effects.empty() && std::ranges::none_of(o.effects, [&](const std::string& e) {
-                    return name == e || name.substr(2) == e;
-                }))
+            if (!o.effects.empty() &&
+                std::ranges::none_of(o.effects, [&](const std::string& e) { return name == e || name.substr(2) == e; }))
             {
                 continue;
             }

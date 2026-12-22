@@ -172,8 +172,8 @@ namespace functional_fx_suite::tests::core_test
                     kept = kept && colors.view().at(x, y)[3] == rgba.view().at(x, y)[3];
                     for (int c = 0; c < 3; ++c)
                     {
-                        off = std::max(off, std::abs(static_cast<double>(colors.view().at(x, y)[c]) -
-                                                     all.view().at(x, y)[c]));
+                        off = std::max(
+                            off, std::abs(static_cast<double>(colors.view().at(x, y)[c]) - all.view().at(x, y)[c]));
                     }
                 }
             }
@@ -301,8 +301,8 @@ namespace functional_fx_suite::tests::core_test
                 const double x = r.x0 - 60.0 + (i % 137) + 0.37;
                 const double y = r.y0 - 55.0 + (i % 119) + 0.81;
                 const auto want = core::sample::bilinear_any(v, x, y, mode);
-                const auto near = core::sample::near_edge4(v, static_cast<float>(x - r.x0),
-                                                           static_cast<float>(y - r.y0), mode);
+                const auto near =
+                    core::sample::near_edge4(v, static_cast<float>(x - r.x0), static_cast<float>(y - r.y0), mode);
                 const auto fast = core::sample::bilinear4(v, x, y, mode);
                 for (int c = 0; c < 4; ++c)
                 {
@@ -383,10 +383,9 @@ namespace functional_fx_suite::tests::core_test
                     {
                         for (int i = -4; i <= 4; ++i)
                         {
-                            want += r.contains(x - i, y - j)
-                                        ? static_cast<double>(img.view().at(x - i, y - j)[c]) *
-                                              *kernel.view().at(i + 4, j + 3)
-                                        : 0.0;
+                            want += r.contains(x - i, y - j) ? static_cast<double>(img.view().at(x - i, y - j)[c]) *
+                                                                   *kernel.view().at(i + 4, j + 3)
+                                                             : 0.0;
                         }
                     }
                     off = std::max(off, std::abs(want - out.view().at(x, y)[c]));

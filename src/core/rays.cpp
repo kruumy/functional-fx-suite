@@ -24,7 +24,6 @@ namespace functional_fx_suite::core::rays
         return {inv[0] * scale, inv[1] * scale, inv[2] * scale};
     }
 
-
     // ray integration weight at t in [0, 1] along the path
     static double weight(const ray_shape& s, double t)
     {
@@ -137,8 +136,7 @@ namespace functional_fx_suite::core::rays
             {
                 for (int c = 0; c < 3; ++c)
                 {
-                    d[c] =
-                        trace(pyramid, weights, cx, cy, s.lengths[c], s.shape.reverse, x_of(gx), y_of(gy))[c];
+                    d[c] = trace(pyramid, weights, cx, cy, s.lengths[c], s.shape.reverse, x_of(gx), y_of(gy))[c];
                 }
             }
             d[3] = 0.0f;
@@ -149,9 +147,8 @@ namespace functional_fx_suite::core::rays
         {
             least = std::min(least, std::abs(std::min(1.0, -length * s.shape.reverse) - length));
         }
-        const double farthest =
-            least * std::hypot(std::max(std::abs(b.x0 - cx), std::abs(b.x1 - cx)),
-                               std::max(std::abs(b.y0 - cy), std::abs(b.y1 - cy)));
+        const double farthest = least * std::hypot(std::max(std::abs(b.x0 - cx), std::abs(b.x1 - cx)),
+                                                   std::max(std::abs(b.y0 - cy), std::abs(b.y1 - cy)));
         const int widest = std::max(spacing(farthest) / step, 1);
         parallel::for_range(0, (h + widest - 1) / widest, [&](int begin, int end) {
             for (int j = begin; j < end; ++j)

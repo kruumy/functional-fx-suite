@@ -188,8 +188,8 @@ namespace functional_fx_suite::effects::melt
                     }
                     for (int i = 0; i < n; ++i)
                     {
-                        const float* s = src.data + ((best[i] / sw) * src.stride) +
-                                         (static_cast<std::ptrdiff_t>(best[i] % sw) * 4);
+                        const float* s =
+                            src.data + ((best[i] / sw) * src.stride) + (static_cast<std::ptrdiff_t>(best[i] % sw) * 4);
                         core::simd::store4(d + (static_cast<std::ptrdiff_t>(first + i) * 4), core::simd::load4(s));
                     }
                 }

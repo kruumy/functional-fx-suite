@@ -81,11 +81,11 @@ namespace functional_fx_suite::effects::heatdistortion
         const double diffusion = core::blur::amount_px(v.scalar(p::diffusion), args.geometry);
         const double bias = v.scalar(p::diffusion_bias);
         // how much of the blurred frame each pixel reads, filled alongside the field
-        const core::buffer blend = diffusion > 0.0
-                                       ? core::buffer::uninitialized(core::rect{args.dst.bounds.x0, args.dst.bounds.y0,
-                                                                 args.dst.bounds.x1 + 1, args.dst.bounds.y1 + 1},
-                                                      1)
-                                       : core::buffer{};
+        const core::buffer blend =
+            diffusion > 0.0 ? core::buffer::uninitialized(core::rect{args.dst.bounds.x0, args.dst.bounds.y0,
+                                                                     args.dst.bounds.x1 + 1, args.dst.bounds.y1 + 1},
+                                                          1)
+                            : core::buffer{};
         const core::image& bl = blend.view();
 
         const core::frame& g = args.geometry;

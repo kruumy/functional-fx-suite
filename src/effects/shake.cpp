@@ -472,8 +472,8 @@ namespace functional_fx_suite::effects::shake
     // the source position for output point n. With depth, every depth t would read the source at its own spot; the
     // pixel shown is the nearest surface whose depth matches the spot it would be read from, found by marching t from
     // near to far in about one-pixel steps
-    FFX_INLINE static std::array<double, 2> locate(const core::frame& g, const pass& ps, const depth_field& z, double f, double nx,
-                                        double ny)
+    FFX_INLINE static std::array<double, 2> locate(const core::frame& g, const pass& ps, const depth_field& z, double f,
+                                                   double nx, double ny)
     {
         const auto at = [&](double t) { return source_px(g, ps, f, z.scale(t), nx, ny); };
         const auto p0 = at(0.0);
@@ -511,8 +511,8 @@ namespace functional_fx_suite::effects::shake
         return p1;
     }
 
-    FFX_INLINE static core::sample::pixel warp(const core::render_args& args, const pass& ps, const depth_field& z, double nx,
-                                    double ny, core::sample::wrap mode)
+    FFX_INLINE static core::sample::pixel warp(const core::render_args& args, const pass& ps, const depth_field& z,
+                                               double nx, double ny, core::sample::wrap mode)
     {
         const core::frame& g = args.geometry;
         if (ps.samples <= 1)

@@ -114,9 +114,9 @@ namespace functional_fx_suite::effects::edgecolorize
                     const float a = s[(x * 4) + 3];
                     for (int c = 0; c < 3; ++c)
                     {
-                        d[(x * 4) + c] = (base[c] + (lf[c] * to_left) + (r[c] * to_right) + (bt[c] * to_bottom) +
-                                          (t[c] * to_top)) *
-                                         a;
+                        d[(x * 4) + c] =
+                            (base[c] + (lf[c] * to_left) + (r[c] * to_right) + (bt[c] * to_bottom) + (t[c] * to_top)) *
+                            a;
                     }
                     d[(x * 4) + 3] = a;
                 }

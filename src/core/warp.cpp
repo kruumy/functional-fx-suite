@@ -108,7 +108,7 @@ namespace functional_fx_suite::core::warp
     }
 
     step_weights spectrum(int steps, std::span<const std::array<double, 3>, 3> colors, bool white_balance,
-                         double brightness)
+                          double brightness)
     {
         steps = std::max(steps, 2);
         // color1 at the first step, color2 halfway, color3 at the last

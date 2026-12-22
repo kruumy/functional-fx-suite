@@ -3,8 +3,8 @@
 #include "core/buffer.hpp"
 #include "core/color.hpp"
 #include "core/mask.hpp"
-#include "core/noise.hpp"
 #include "core/memory.hpp"
+#include "core/noise.hpp"
 #include "core/rows.hpp"
 #include "core/simd.hpp"
 #include "effects/rays.hpp"
@@ -189,7 +189,8 @@ namespace functional_fx_suite::effects::rays
                     const float k = excess > 0.0f && total > 0.0f ? excess / total : 0.0f;
                     const f4 hot = v * k;
                     const f4 mono = zero + core::color::luma(hot[0], hot[1], hot[2]);
-                    f4 light = (use_color ? mono + ((hot - mono) * chroma) : mono) * shimmer[static_cast<std::size_t>(x)];
+                    f4 light =
+                        (use_color ? mono + ((hot - mono) * chroma) : mono) * shimmer[static_cast<std::size_t>(x)];
                     if (matte_color)
                     {
                         const float* c = m + (static_cast<std::ptrdiff_t>(x) * 3);

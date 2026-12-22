@@ -1,14 +1,14 @@
 #include "effects/crt.hpp"
 #include "core/blur.hpp"
 #include "core/color.hpp"
-#include "core/mask.hpp"
 #include "core/fastmath.hpp"
+#include "core/mask.hpp"
 #include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
-#include <vector>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace functional_fx_suite::effects::crt
 {
@@ -108,8 +108,7 @@ namespace functional_fx_suite::effects::crt
                         core::simd::store4(s, core::simd::f4{});
                         continue;
                     }
-                    const core::simd::f4 c =
-                        core::sample::bilinear4(args.src, px[x], py[x], core::sample::wrap::none);
+                    const core::simd::f4 c = core::sample::bilinear4(args.src, px[x], py[x], core::sample::wrap::none);
                     core::simd::store4(s, core::simd::with_alpha(c * k, c));
                 }
             }

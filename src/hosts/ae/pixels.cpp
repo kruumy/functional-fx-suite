@@ -10,7 +10,7 @@ namespace functional_fx_suite::hosts::ae::pixels
     template <class Channel> static Channel* world_row(const PF_EffectWorld& world, int y)
     {
         return reinterpret_cast<Channel*>(static_cast<char*>(static_cast<void*>(world.data)) +
-                                        static_cast<std::ptrdiff_t>(y) * world.rowbytes);
+                                          static_cast<std::ptrdiff_t>(y) * world.rowbytes);
     }
 
     template <class Channel> static void read_rows(const PF_EffectWorld& world, const core::image& dst, float scale)

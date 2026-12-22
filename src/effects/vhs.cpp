@@ -211,7 +211,8 @@ namespace functional_fx_suite::effects::vhs
 
     FFX_INLINE static yuv to_yuv(const float* c)
     {
-        const float y = (static_cast<float>(KR) * c[0]) + (static_cast<float>(KG) * c[1]) + (static_cast<float>(KB) * c[2]);
+        const float y =
+            (static_cast<float>(KR) * c[0]) + (static_cast<float>(KG) * c[1]) + (static_cast<float>(KB) * c[2]);
         return {y, static_cast<float>(U_SCALE) * (c[2] - y), static_cast<float>(V_SCALE) * (c[0] - y)};
     }
 
@@ -219,7 +220,8 @@ namespace functional_fx_suite::effects::vhs
     {
         const float r = c.y + (c.v * static_cast<float>(1.0 / V_SCALE));
         const float b = c.y + (c.u * static_cast<float>(1.0 / U_SCALE));
-        const float g = (c.y - (static_cast<float>(KR) * r) - (static_cast<float>(KB) * b)) * static_cast<float>(1.0 / KG);
+        const float g =
+            (c.y - (static_cast<float>(KR) * r) - (static_cast<float>(KB) * b)) * static_cast<float>(1.0 / KG);
         return {r, g, b};
     }
 

@@ -65,7 +65,8 @@ namespace functional_fx_suite::effects::pseudocolor
                 const float b = s[x + 2] * inv;
                 const float bw = core::color::luma(r, g, b);
                 // the brightness picks a hue, wrapping Frequency times from black to white
-                const core::color::rgb c = core::color::hsv_to_rgb((frequency * bw) - hue_shift, saturation, brightness);
+                const core::color::rgb c =
+                    core::color::hsv_to_rgb((frequency * bw) - hue_shift, saturation, brightness);
                 const float k = core::color::lerp(1.0f, std::min(1.0f, bw * amp), scale_by_source);
                 d[x] = core::color::lerp(c[0] * k, r, mix) * a;
                 d[x + 1] = core::color::lerp(c[1] * k, g, mix) * a;

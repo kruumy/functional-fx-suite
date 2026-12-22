@@ -218,8 +218,9 @@ namespace functional_fx_suite::core::fft
         return opposite ? (n - k + n) % n : k % n;
     }
 
-    // Grids after their row pass are kept as blocks of 8 rows by one frequency after the other, which the row transforms
-    // leave them in. The column transforms want 8 frequencies by one row after the other; these swap between the two.
+    // Grids after their row pass are kept as blocks of 8 rows by one frequency after the other, which the row
+    // transforms leave them in. The column transforms want 8 frequencies by one row after the other; these swap between
+    // the two.
     FFX_INLINE static void gather(const lanes* grid, int w, int rows, int b, bool opposite, lanes* column)
     {
         for (int y = 0; y < rows; y += LANES)
@@ -450,7 +451,8 @@ namespace functional_fx_suite::core::fft
                 for (int block = begin; block < end; ++block)
                 {
                     const lanes* r =
-                        rows_.run<true>(grid.data() + (static_cast<std::ptrdiff_t>(block) * gw), work.data()) + reach_x_;
+                        rows_.run<true>(grid.data() + (static_cast<std::ptrdiff_t>(block) * gw), work.data()) +
+                        reach_x_;
                     for (int l = 0; l < LANES; ++l)
                     {
                         const int y = (block * LANES) + l;

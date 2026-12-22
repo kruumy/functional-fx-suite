@@ -133,7 +133,8 @@ namespace functional_fx_suite::effects::edgedetect
                     const float g = std::max(e[(x * 3) + 1] - threshold, 0.0f);
                     const float bl = std::max(e[(x * 3) + 2] - threshold, 0.0f);
                     const float ave = (r + g + bl) / 3.0f;
-                    return core::color::rgb{core::color::lerp(ave, r, saturation), core::color::lerp(ave, g, saturation),
+                    return core::color::rgb{core::color::lerp(ave, r, saturation),
+                                            core::color::lerp(ave, g, saturation),
                                             core::color::lerp(ave, bl, saturation)};
                 });
                 break;

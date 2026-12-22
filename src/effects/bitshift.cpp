@@ -56,8 +56,8 @@ namespace functional_fx_suite::effects::bitshift
         const int rotate = v.whole(p::rotate);
         const int spread = v.whole(p::channel_spread);
         const auto amount = v.scalar_f(p::amount);
-        // rotation within the channel's bits, so the bits that fall off one end come back at the other: up by `left` and
-        // down by the rest, which is all of them when nothing turns
+        // rotation within the channel's bits, so the bits that fall off one end come back at the other: up by `left`
+        // and down by the rest, which is all of them when nothing turns
         std::array<std::uint32_t, 3> left{};
         for (int c = 0; c < 3; ++c)
         {

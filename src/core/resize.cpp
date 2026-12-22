@@ -113,16 +113,16 @@ namespace functional_fx_suite::core::resize
             const std::array<float, 4>& w = a.shares(x);
             if constexpr (CH == 4)
             {
-                const simd::f4 v = (simd::load4(s) * w[0]) + (simd::load4(s + 4) * w[1]) +
-                                   (simd::load4(s + 8) * w[2]) + (simd::load4(s + 12) * w[3]);
+                const simd::f4 v = (simd::load4(s) * w[0]) + (simd::load4(s + 4) * w[1]) + (simd::load4(s + 8) * w[2]) +
+                                   (simd::load4(s + 12) * w[3]);
                 simd::store4(dst, KEEP_LAST ? simd::with_alpha(v, simd::load4(dst)) : v);
             }
             else
             {
                 for (int ch = 0; ch < CH; ++ch)
                 {
-                    dst[ch] = (s[ch] * w[0]) + (s[CH + ch] * w[1]) + (s[(2 * CH) + ch] * w[2]) +
-                              (s[(3 * CH) + ch] * w[3]);
+                    dst[ch] =
+                        (s[ch] * w[0]) + (s[CH + ch] * w[1]) + (s[(2 * CH) + ch] * w[2]) + (s[(3 * CH) + ch] * w[3]);
                 }
             }
         }

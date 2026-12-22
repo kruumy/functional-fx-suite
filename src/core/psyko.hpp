@@ -51,10 +51,10 @@ namespace functional_fx_suite::core::psyko
         };
     }
 
-    // `pattern(cache, y, out, spare)` fills out with a row of the noise (Blobs) or the stripe ramp (Stripes) over the source, spare
-    // being as many floats to work in:
-    // pic = sat_scale(nsin(freq x (pattern + bw - phase)) x tint), times interp(1, min(1, bw x amp), scale_by_source),
-    // plus offset, mixed with the source; bw is the source luma blurred by Source Blur, times Source Scale
+    // `pattern(cache, y, out, spare)` fills out with a row of the noise (Blobs) or the stripe ramp (Stripes) over the
+    // source, spare being as many floats to work in: pic = sat_scale(nsin(freq x (pattern + bw - phase)) x tint), times
+    // interp(1, min(1, bw x amp), scale_by_source), plus offset, mixed with the source; bw is the source luma blurred
+    // by Source Blur, times Source Scale
     template <std::invocable<noise::row_noise&, int, double*, float*> Pattern>
     void render(const render_args& args, const settings& s, Pattern&& pattern)
     {

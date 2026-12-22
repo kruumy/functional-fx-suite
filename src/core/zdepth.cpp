@@ -214,8 +214,8 @@ namespace functional_fx_suite::core::zdepth
                         const simd::f4 over = simd::load4(s + i);
                         const simd::f4 behind = simd::load4(a + i);
                         // comp: the layer over what is behind it; interp: each pixel mixes the layers around its depth
-                        simd::store4(a + i, comp ? over + (behind * (1.0f - over[3]))
-                                                 : behind + (over * weight(depth[x])));
+                        simd::store4(a + i,
+                                     comp ? over + (behind * (1.0f - over[3])) : behind + (over * weight(depth[x])));
                     }
                 }
             });
@@ -232,7 +232,8 @@ namespace functional_fx_suite::core::zdepth
         const int reach = blur::reach(amount_y);
         const int y0 = std::max(out.bounds.y0, y_begin - reach);
         const int y1 = std::min(out.bounds.y1, y_end + reach);
-        const image part{out.at(out.bounds.x0, y0), rect{out.bounds.x0, y0, out.bounds.x1, y1}, out.stride, out.channels};
+        const image part{out.at(out.bounds.x0, y0), rect{out.bounds.x0, y0, out.bounds.x1, y1}, out.stride,
+                         out.channels};
         blur::gaussian(in, part, amount_x, amount_y, blur::edge::reflect, 4);
         return out;
     }

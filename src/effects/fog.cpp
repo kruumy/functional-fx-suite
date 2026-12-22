@@ -146,8 +146,8 @@ namespace functional_fx_suite::effects::fog
                     const double d = depth[x];
                     // how far into the fog range this pixel lies; an empty range is a hard cut at Fog Start
                     const double t = span > 0.0 ? std::clamp((d - start) / span, 0.0, 1.0) : (d >= start ? 1.0 : 0.0);
-                    amount[x] = static_cast<float>(
-                        density * t * std::max(0.0, 1.0 + (turbulence * ((2.0 * wisps[x]) - 1.0))));
+                    amount[x] =
+                        static_cast<float>(density * t * std::max(0.0, 1.0 + (turbulence * ((2.0 * wisps[x]) - 1.0))));
                 }
                 const auto through = static_cast<float>(opacity);
                 for (int x = 0; x < w; ++x)

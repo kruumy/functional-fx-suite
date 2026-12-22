@@ -167,8 +167,7 @@ namespace functional_fx_suite::effects::ultraglow
                     edge[c] = std::clamp((core::fastmath::hypot(gx, gy) * scale) - thin, 0.0f, 1.0f);
                 }
                 edge[3] = fill ? d[3] : core::color::luma(edge[0], edge[1], edge[2]);
-                const float amount =
-                    m != nullptr ? core::color::luma(m[x * 3], m[(x * 3) + 1], m[(x * 3) + 2]) : 1.0f;
+                const float amount = m != nullptr ? core::color::luma(m[x * 3], m[(x * 3) + 1], m[(x * 3) + 2]) : 1.0f;
                 for (int c = 0; c < 4; ++c)
                 {
                     const float edged = core::color::lerp(d[c], edge[c], amount);

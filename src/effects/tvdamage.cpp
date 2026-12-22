@@ -596,9 +596,9 @@ namespace functional_fx_suite::effects::tvdamage
                 if (warped && h_wrap == 0.0)
                 {
                     // nothing to wrap round: the whole row reads the picture's left end
-                    const core::sample::pixel q =
-                        core::sample::bilinear(d1v, f.to_px_x(-1.0 / core::XY_PER_FRAME_UNIT),
-                                               f.to_px_y(v_wrapped / core::XY_PER_FRAME_UNIT), core::sample::wrap::none);
+                    const core::sample::pixel q = core::sample::bilinear(d1v, f.to_px_x(-1.0 / core::XY_PER_FRAME_UNIT),
+                                                                         f.to_px_y(v_wrapped / core::XY_PER_FRAME_UNIT),
+                                                                         core::sample::wrap::none);
                     for (int x = 0; x < w; ++x)
                     {
                         std::copy_n(q.begin(), 3, c + (static_cast<std::ptrdiff_t>(x) * 3));
@@ -655,9 +655,8 @@ namespace functional_fx_suite::effects::tvdamage
                 {
                     const double vv = yy * ndots_y + dots_shift_y;
                     const std::int64_t row = std::llround(std::floor(vv));
-                    const double jit =
-                        jitter *
-                        core::noise::signed_unit(core::noise::combine(int_seed, static_cast<std::uint32_t>(row)));
+                    const double jit = jitter * core::noise::signed_unit(
+                                                    core::noise::combine(int_seed, static_cast<std::uint32_t>(row)));
                     const double half_row = 0.5 * static_cast<double>(row);
                     const auto strength =
                         static_cast<float>(interference * core::color::nsin(vv - std::floor(vv) - 0.25));
@@ -721,9 +720,9 @@ namespace functional_fx_suite::effects::tvdamage
                 std::fill_n(keep, w, 1.0f);
                 if (vignette != 0.0)
                 {
-                    core::damage::vignette_row(frame_seed, f, b.x0, y, x_first, x_step, yy, v.scalar(p::vignette_radius),
-                                               v.scalar(p::vignette_rel_height), v.scalar(p::vignette_edge_softness),
-                                               keep, w);
+                    core::damage::vignette_row(frame_seed, f, b.x0, y, x_first, x_step, yy,
+                                               v.scalar(p::vignette_radius), v.scalar(p::vignette_rel_height),
+                                               v.scalar(p::vignette_edge_softness), keep, w);
                     const auto amount = static_cast<float>(vignette);
                     for (int x = 0; x < w; ++x)
                     {

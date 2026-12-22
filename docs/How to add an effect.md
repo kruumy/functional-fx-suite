@@ -13,13 +13,14 @@ Build and test with `cmake --workflow --preset <os>-release`, where `<os>` is `w
 - C++20, `snake_case`, `SCREAMING_SNAKE_CASE` constants, no anonymous namespaces, no `using namespace`.
   Run `clang-format -i` on touched files. Comments only for what the code can't say.
 - Effects must be re-entrant (AE multi-frame rendering, OFX fully safe). Parallelize rows with
-  `core::parallel::for_range`.
+  `core::rows::each` or `core::parallel::for_range`.
 - Errors: throw; the adapters catch at the host boundary.
 
 ## Pixels and units
 
 - `render_args::src` / `dst` are float RGBA **premultiplied**, one pixel space, y down. `dst.bounds` is the output
-  window; fill every pixel of it. Unpremultiply around color math that needs straight color.
+  window and starts out full of old pixels; write every one, and don't write to `src`: both can be the host's own
+  memory, with rows in either direction (use `at(x, y)` and `stride`). Unpremultiply around color math that needs straight color.
 - `args.geometry` (`core::frame`) maps frame units (origin at the frame centre, 1.0 = frame width, y up) to pixels.
   Distances, blur widths and points are params in frame units, so values don't depend on resolution.
   Blur widths go through `core::blur::amount_px`.
@@ -73,15 +74,14 @@ static void render(const core::render_args& args)
 {
     const core::param_values& v = *args.params;
     const double amount = v.scalar(p::amount); // also scalar_f, toggle, choice, vec (color/point)
-    const core::image& dst = args.dst;
-    core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
-        for (int y = y_begin; y < y_end; ++y)
+    // clears the rest of dst and returns the part with source pixels
+    const core::rect in = core::rows::clear_outside(args.dst, args.src.bounds);
+    core::rows::each(in, [&](int y) {
+        const float* s = args.src.at(in.x0, y);
+        float* d = args.dst.at(in.x0, y);
+        for (int x = 0; x < in.width(); ++x)
         {
-            for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
-            {
-                float* d = dst.at(x, y);
-                // ...; zero d when !args.src.bounds.contains(x, y)
-            }
+            // d[x * 4 .. x * 4 + 3] from s[x * 4 .. x * 4 + 3]
         }
     });
 }
@@ -89,6 +89,20 @@ static void render(const core::render_args& args)
 
 Reuse `src/core` before writing new helpers: `blur`, `color`, `mask` (`build` + `dissolve` for the standard Mask
 params), `sample` (bilinear + wrap), `noise`, `warp`, `glow`, `edges`, `fft`, `mip`, `retime`.
+
+Keep it fast:
+
+- Bodies of `rows::each` and `parallel::for_range` are compiled a second time for AVX2, together with what is inlined
+  into them. Mark helpers they call `FFX_INLINE` and define them in the same file or a header; bigger local lambdas take
+  `FFX_INLINE_LAMBDA` after their parameters. Anything else runs with SSE2 on Clang, the compiler of the Windows and
+  macOS builds, even if GCC inlines it.
+- Write inner loops over a row's floats, without branches and with `core::fastmath` in place of `std::sin`, `pow`,
+  `exp`, `hypot` and `atan2`, so they vectorize. Noise along a row comes from `core::noise::row_noise`.
+- Temporary images: `core::buffer::uninitialized` when every value is written before it is read, and
+  `core::memory::scratch` for rows of working values.
+- `build/fxbench <name>` times an effect at its defaults. To check that a change keeps the picture, run
+  `build/fxbench --all --size 192x108 --dump <folder> <name>` before it and the same with `--compare <folder>` after:
+  every param is rendered at its extremes, with and without the optional layers.
 
 Mask pattern, at the end of `render`:
 
@@ -148,7 +162,8 @@ All five are required; the category and time flag must match the descriptor.
    with `run("f_<name>", src.view(), setup)`: an identity case (e.g. amount 0 equals the source), a visible change at
    the defaults, determinism (same output twice) and anything specific to the effect.
 2. `cmake --workflow --preset <os>-release`. `effects_test` checks the param table (unique ids and names, defaults in
-   range); on Windows, `ae_host_test` and `ofx_host_test` also check the built plugins against the core render.
+   range) and that every pixel is written; `ofx_host_test` and, on Windows, `ae_host_test` also check the built plugins
+   against the core render.
 3. Look at it: `build/fxrender f_<name> amount=0.5 --out out.ppm`.
 4. Before release, run an ASan + UBSan build if you have one set up (a local `CMakeUserPresets.json` preset that
    inherits from one of the `<os>-debug` presets).

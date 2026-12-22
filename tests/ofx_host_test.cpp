@@ -5,7 +5,6 @@
 #include "ofxParam.h"
 #include "ofxProperty.h"
 #include "test_support.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>

@@ -692,8 +692,8 @@ namespace functional_fx_suite::effects::pixelsort
                     for (std::size_t k = 0; k < run.size(); ++k)
                     {
                         const int from = by_value[k];
-                        const float* s = src.data + ((from / w) * src.stride) +
-                                         (static_cast<std::ptrdiff_t>(from % w) * 4);
+                        const float* s =
+                            src.data + ((from / w) * src.stride) + (static_cast<std::ptrdiff_t>(from % w) * 4);
                         core::simd::store4(out.data + (static_cast<std::ptrdiff_t>(run[k]) * 4), core::simd::load4(s));
                     }
                 }
@@ -705,7 +705,8 @@ namespace functional_fx_suite::effects::pixelsort
         const core::image& dst = args.dst;
         const core::rect in = core::rows::clear_outside(dst, b);
         const std::array<const core::buffer*, 4> views{&values, &soft, &dots, &combined};
-        const core::image& shown = what == show::result ? combined.view() : views[static_cast<std::size_t>(what) - 1]->view();
+        const core::image& shown =
+            what == show::result ? combined.view() : views[static_cast<std::size_t>(what) - 1]->view();
         core::rows::each(in, [&](int y) {
             using core::simd::f4;
             const float* s = src.at(in.x0, y);

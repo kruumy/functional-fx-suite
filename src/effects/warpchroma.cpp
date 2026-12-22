@@ -107,8 +107,8 @@ namespace functional_fx_suite::effects::warpchroma
             core::warp::spectrum(v.whole(p::steps), colors, v.toggle(p::white_balance), v.scalar(p::brightness));
         const core::warp::source src(args.src, static_cast<core::sample::wrap>(v.choice(p::wrap)), v.toggle(p::filter));
 
-        core::warp::chroma(args, core::warp::field_rows{&from_field.view()}, core::warp::field_rows{&to_field.view()}, src,
-                           weights);
+        core::warp::chroma(args, core::warp::field_rows{&from_field.view()}, core::warp::field_rows{&to_field.view()},
+                           src, weights);
     }
 
     const core::effect& get()

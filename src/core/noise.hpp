@@ -250,10 +250,9 @@ namespace functional_fx_suite::core::noise
         // out[i] = fbm_2d(seed, x + i * step, y, octaves)
         FFX_INLINE void fbm_2d(std::uint32_t seed, double x, double step, double y, int octaves, float* out, int n)
         {
-            fbm(seed, x, step, y, octaves, 0.5, out, n,
-                [](std::uint32_t s, double iy, double uy, double /*scale*/) {
-                    return std::array<line, 4>{{{combine(s, cell(iy)), 1.0 - uy}, {combine(s, cell(iy) + 1), uy}}};
-                });
+            fbm(seed, x, step, y, octaves, 0.5, out, n, [](std::uint32_t s, double iy, double uy, double /*scale*/) {
+                return std::array<line, 4>{{{combine(s, cell(iy)), 1.0 - uy}, {combine(s, cell(iy) + 1), uy}}};
+            });
         }
         // out[i] = fbm_3d(seed, x + i * step, y, z, octaves, gain)
         FFX_INLINE void fbm_3d(std::uint32_t seed, double x, double step, double y, double z, int octaves, double gain,

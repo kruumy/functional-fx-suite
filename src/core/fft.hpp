@@ -39,7 +39,8 @@ namespace functional_fx_suite::core::fft
 
       private:
         std::vector<int> radices_;
-        // for each pass of radix p over sub-transforms of p * m elements: the p - 1 twiddles of each of the m butterflies
+        // for each pass of radix p over sub-transforms of p * m elements: the p - 1 twiddles of each of the m
+        // butterflies
         std::vector<complex> twiddles_;
         int n_;
     };

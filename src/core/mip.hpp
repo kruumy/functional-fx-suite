@@ -11,8 +11,8 @@
 
 namespace functional_fx_suite::core
 {
-    // box-filtered pyramid of a 4-channel image for blurred lookups along long paths. Level 0 is the image itself, which
-    // has to outlive the pyramid
+    // box-filtered pyramid of a 4-channel image for blurred lookups along long paths. Level 0 is the image itself,
+    // which has to outlive the pyramid
     class mip
     {
       public:

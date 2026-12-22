@@ -87,8 +87,7 @@ namespace functional_fx_suite::core::damage
         {
             const float x = from + (by * static_cast<float>(i));
             const float linear = (fastmath::hypot(x, ey) - lo) * inv_delta;
-            const float smooth =
-                0.5f + (0.5f * fastmath::cos_turns(0.5f - (0.5f * std::clamp(linear, 0.0f, 1.0f))));
+            const float smooth = 0.5f + (0.5f * fastmath::cos_turns(0.5f - (0.5f * std::clamp(linear, 0.0f, 1.0f))));
             const float eased = linear > 0.5f ? std::max(linear, smooth) : std::min(linear, smooth);
             constexpr float SMOOTH_CURVE = 0.4f;
             const float g = linear + ((eased - linear) * SMOOTH_CURVE);
