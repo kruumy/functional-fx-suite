@@ -50,8 +50,9 @@ add_library(${PROJECT_NAME} STATIC
     src/core/memory.cpp
     src/core/mip.cpp
     src/core/parallel.cpp
-    src/core/retime.cpp
     src/core/rays.cpp
+    src/core/resize.cpp
+    src/core/retime.cpp
     src/core/warp.cpp
     src/core/zdepth.cpp
     src/effects/ascii.cpp
