@@ -11,9 +11,11 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // times every effect, and compares renders between two builds of the suite: --dump writes each case's pixels, --compare
@@ -275,6 +277,7 @@ namespace functional_fx_suite::tools::fxbench
         const core::buffer src = card(full, 0);
         const core::buffer src_moved = card(moved, 0);
         const core::buffer side = card(full, 5);
+        std::map<std::pair<int, int>, core::buffer> others; // frames at other times, by left edge and offset
         int bad = 0;
         double total_ms = 0;
         for (const core::effect* fx : effects::catalog::all())
@@ -308,7 +311,13 @@ namespace functional_fx_suite::tools::fxbench
                 double read_ms = 0;
                 args.frame_at = [&](int offset) {
                     const auto t0 = std::chrono::steady_clock::now();
-                    core::buffer b = card(in.bounds, offset);
+                    // drawn once per offset
+                    core::buffer& drawn = others[{in.bounds.x0, offset}];
+                    if (drawn.view_if_set() == nullptr)
+                    {
+                        drawn = card(in.bounds, offset);
+                    }
+                    core::buffer b = core::buffer::copy_of(drawn.view());
                     read_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                     return b;
                 };
