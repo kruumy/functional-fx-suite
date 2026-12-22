@@ -91,45 +91,6 @@ namespace functional_fx_suite::effects::glint
     };
     static constexpr std::array<ray, 4> RAYS{{{1, 0, 1.0}, {0, 1, 1.0}, {1, -1, 1.333}, {1, 1, 1.333}}};
 
-    // adds weight * (channel c blurred along one direction by a three-box cascade reaching `total` pixels) to out's c
-    static void streak(const core::image& hot, const core::image& out, int c, const ray& r, int total, float weight)
-    {
-        const core::rect& b = hot.bounds;
-        // a line starts at every pixel whose predecessor along the ray is outside the image
-        std::vector<std::array<int, 2>> starts;
-        for (int y = b.y0; y < b.y1; ++y)
-        {
-            for (int x = b.x0; x < b.x1; ++x)
-            {
-                if (!b.contains(x - r.dx, y - r.dy))
-                {
-                    starts.push_back({x, y});
-                }
-            }
-        }
-        const core::blur::radii radii = core::blur::split(total);
-        core::parallel::for_range(0, static_cast<int>(starts.size()), [&](int begin, int end) {
-            std::vector<float> line;
-            std::vector<float> scratch;
-            for (int i = begin; i < end; ++i)
-            {
-                line.clear();
-                for (auto [x, y] = starts[i]; b.contains(x, y); x += r.dx, y += r.dy)
-                {
-                    line.push_back(hot.at(x, y)[c]);
-                }
-                const int n = static_cast<int>(line.size());
-                scratch.resize(line.size());
-                core::blur::box_line(line, scratch, n, 1, radii);
-                auto [x, y] = starts[i];
-                for (int k = 0; k < n; ++k, x += r.dx, y += r.dy)
-                {
-                    out.at(x, y)[c] += weight * line[k];
-                }
-            }
-        });
-    }
-
     static void composite(const core::render_args& args, const core::image& glint)
     {
         const core::param_values& v = *args.params;
@@ -196,8 +157,23 @@ namespace functional_fx_suite::effects::glint
         core::glow::threshold(hot.view(), core::glow::thresholds(t, add));
 
         core::buffer glint(b, 4);
+        core::buffer hot_plane = core::buffer::uninitialized(b, 1);
+        core::buffer glint_plane = core::buffer::uninitialized(b, 1);
         for (int c = 0; c < 3; ++c)
         {
+            core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+                for (int y = y_begin; y < y_end; ++y)
+                {
+                    const float* s = hot.view().at(b.x0, y) + c;
+                    float* h = hot_plane.view().at(b.x0, y);
+                    float* g = glint_plane.view().at(b.x0, y);
+                    for (int x = 0; x < b.width(); ++x)
+                    {
+                        h[x] = s[x * 4];
+                        g[x] = 0.0f;
+                    }
+                }
+            });
             // each ray: a streak as long as its size, brighter in proportion to its length
             const double size_px = core::blur::amount_px(v.scalar(p::size) * channel_size[c], args.geometry);
             for (std::size_t d = 0; d < RAYS.size(); ++d)
@@ -207,9 +183,21 @@ namespace functional_fx_suite::effects::glint
                 if (weight != 0.0)
                 {
                     const int total = static_cast<int>(std::lround(ray_size[d] * size_px));
-                    streak(hot.view(), glint.view(), c, RAYS[d], total, static_cast<float>(weight));
+                    core::blur::streak(hot_plane.view(), glint_plane.view(), RAYS[d].dx, RAYS[d].dy, total,
+                                       static_cast<float>(weight));
                 }
             }
+            core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+                for (int y = y_begin; y < y_end; ++y)
+                {
+                    const float* g = glint_plane.view().at(b.x0, y);
+                    float* o = glint.view().at(b.x0, y) + c;
+                    for (int x = 0; x < b.width(); ++x)
+                    {
+                        o[x * 4] = g[x];
+                    }
+                }
+            });
         }
 
         if (const auto hue = v.scalar_f(p::hue_shift); hue != 0.0f)

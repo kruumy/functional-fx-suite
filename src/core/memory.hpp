@@ -26,4 +26,30 @@ namespace functional_fx_suite::core::memory
     // uninitialized, aligned to cache lines at least; throws std::bad_alloc
     [[nodiscard]] block acquire(std::size_t bytes);
     void release(const block& b) noexcept;
+
+    // uninitialized working storage of a pass
+    template <class T> class scratch
+    {
+      public:
+        explicit scratch(std::size_t count) : block_(acquire(count * sizeof(T)))
+        {
+        }
+        scratch(const scratch&) = delete;
+        scratch& operator=(const scratch&) = delete;
+        ~scratch()
+        {
+            release(block_);
+        }
+        [[nodiscard]] T* data() const
+        {
+            return static_cast<T*>(block_.data);
+        }
+        [[nodiscard]] T& operator[](std::size_t i) const
+        {
+            return data()[i];
+        }
+
+      private:
+        block block_;
+    };
 } // namespace functional_fx_suite::core::memory
