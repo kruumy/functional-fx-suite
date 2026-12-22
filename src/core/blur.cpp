@@ -83,10 +83,11 @@ namespace functional_fx_suite::core::blur
         }
     }
 
-    // blurs `count` lines of n pixels, `line_step` floats apart, pixels `pixel_step` floats apart, `ch` channels each
+    // blurs `count` lines of n pixels, `line_step` floats apart, pixels `pixel_step` floats apart, `ch` channels each;
+    // `keep_last` leaves the last of four as dst has it
     static void blur_lines(const float* src, std::ptrdiff_t src_line, std::ptrdiff_t src_pixel, float* dst,
                            std::ptrdiff_t dst_line, std::ptrdiff_t dst_pixel, int count, int n, int ch,
-                           const boxes& by, edge mode)
+                           const boxes& by, edge mode, bool keep_last)
     {
         radii r = by.radius;
         if (mode == edge::reflect)
@@ -173,7 +174,15 @@ namespace functional_fx_suite::core::blur
                 for (int i = 0; i < n; ++i, out += LANES)
                 {
                     float* d = d_block + (i * dst_pixel);
-                    if (packed && lines == per_block)
+                    if (keep_last)
+                    {
+                        for (int l = 0; l < lines; ++l)
+                        {
+                            float* o = d + (l * dst_line);
+                            simd::store4(o, simd::with_alpha(simd::load4(out + (l * 4)), simd::load4(o)));
+                        }
+                    }
+                    else if (packed && lines == per_block)
                     {
                         std::copy_n(out, used, d);
                     }
@@ -310,7 +319,8 @@ namespace functional_fx_suite::core::blur
     }
 
     // blurs dst's bounds of src into dst, first the rows, then the columns
-    static void blur_both(const image& src, const image& dst, const boxes& bx, const boxes& by, edge mode, int channels)
+    static void blur_both(const image& src, const image& dst, const boxes& bx, const boxes& by, edge mode, int channels,
+                          bool keep_last = false)
     {
         const rect& b = dst.bounds;
         const int w = b.width();
@@ -322,18 +332,19 @@ namespace functional_fx_suite::core::blur
         const auto blurs = [](const boxes& k) { return k.radius[2] > 0 || k.part > 0.0f; };
         if (blurs(bx))
         {
-            blur_lines(s, s_stride, s_pixel, d, dst.stride, dst.channels, h, w, channels, bx, mode);
+            blur_lines(s, s_stride, s_pixel, d, dst.stride, dst.channels, h, w, channels, bx, mode, keep_last);
             s = d;
             s_stride = dst.stride;
             s_pixel = dst.channels;
         }
         if (blurs(by))
         {
-            blur_lines(s, s_pixel, s_stride, d, dst.channels, dst.stride, w, h, channels, by, mode);
+            blur_lines(s, s_pixel, s_stride, d, dst.channels, dst.stride, w, h, channels, by, mode, keep_last);
             s = d;
         }
         if (s != d)
         {
+            channels -= keep_last ? 1 : 0;
             rows::each(rect{0, 0, w, h}, [&](int y) {
                 for (int x = 0; x < w; ++x)
                 {
@@ -375,13 +386,16 @@ namespace functional_fx_suite::core::blur
         {
             return;
         }
+        // the colors of RGBA images go through with their alpha, as four floats are quicker to move than three
+        const bool keep_alpha = channels == 3 && src.channels == 4 && dst.channels == 4;
+        channels = keep_alpha ? 4 : channels;
         const radii rx = box_radii(amount_x);
         const radii ry = box_radii(amount_y);
         const int cells_x = cells_for(b.width(), rx);
         const int cells_y = cells_for(b.height(), ry);
         if (cells_x == b.width() && cells_y == b.height())
         {
-            blur_both(src, dst, {.radius = rx}, {.radius = ry}, mode, channels);
+            blur_both(src, dst, {.radius = rx}, {.radius = ry}, mode, channels, keep_alpha);
             return;
         }
         // a wide blur runs on fewer, wider cells
@@ -390,7 +404,7 @@ namespace functional_fx_suite::core::blur
         const buffer small = buffer::uninitialized(rect{0, 0, cells_x, cells_y}, channels);
         resize::shrink(src, b, small.view(), ax, ay);
         gaussian_on_cells(small.view(), amount_x, amount_y, ax, ay, true, mode);
-        resize::stretch(small.view(), dst, ax, ay);
+        resize::stretch(small.view(), dst, ax, ay, keep_alpha ? 3 : channels);
     }
 
     void gaussian(const image& img, double amount_x, double amount_y, edge mode)

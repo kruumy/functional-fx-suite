@@ -152,7 +152,7 @@ namespace functional_fx_suite::core::flow
             if (const image* coarser = flow.view_if_set(); coarser != nullptr)
             {
                 resize::stretch(*coarser, refined.view(), resize::axis(n, coarser->bounds.width(), true),
-                                resize::axis(grid.height(), coarser->bounds.height(), true));
+                                resize::axis(grid.height(), coarser->bounds.height(), true), 2);
             }
             flow = std::move(refined);
 
@@ -232,7 +232,7 @@ namespace functional_fx_suite::core::flow
         }
         buffer out = buffer::uninitialized(b, 2);
         resize::stretch(flow.view(), out.view(), resize::axis(w, flow.view().bounds.width(), true),
-                        resize::axis(b.height(), flow.view().bounds.height(), true));
+                        resize::axis(b.height(), flow.view().bounds.height(), true), 2);
         return out;
     }
 

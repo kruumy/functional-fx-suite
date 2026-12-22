@@ -75,6 +75,7 @@ namespace functional_fx_suite::core::resize
     // dst = the pixels of `area` of src averaged into cells; dst's first channels where src has more
     void shrink(const image& src, const rect& area, const image& dst, const axis& x, const axis& y);
 
-    // dst = a smooth curve through the cells of src; dst may have more channels, which stay
-    void stretch(const image& src, const image& dst, const axis& x, const axis& y);
+    // dst's first channels = a smooth curve through the cells of src, which has just these `channels`, or four for
+    // three of an RGBA dst
+    void stretch(const image& src, const image& dst, const axis& x, const axis& y, int channels);
 } // namespace functional_fx_suite::core::resize

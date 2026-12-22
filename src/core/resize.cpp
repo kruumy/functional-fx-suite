@@ -104,8 +104,8 @@ namespace functional_fx_suite::core::resize
         }
     }
 
-    // and back
-    template <int CH> FFX_INLINE void stretch_row(const axis& a, const float* src, float* dst, int step)
+    // and back; KEEP_LAST leaves the last of four channels as dst has it
+    template <int CH, bool KEEP_LAST> FFX_INLINE void stretch_row(const axis& a, const float* src, float* dst, int step)
     {
         for (int x = 0; x < a.pixels(); ++x, dst += step)
         {
@@ -113,8 +113,9 @@ namespace functional_fx_suite::core::resize
             const std::array<float, 4>& w = a.shares(x);
             if constexpr (CH == 4)
             {
-                simd::store4(dst, (simd::load4(s) * w[0]) + (simd::load4(s + 4) * w[1]) + (simd::load4(s + 8) * w[2]) +
-                                      (simd::load4(s + 12) * w[3]));
+                const simd::f4 v = (simd::load4(s) * w[0]) + (simd::load4(s + 4) * w[1]) +
+                                   (simd::load4(s + 8) * w[2]) + (simd::load4(s + 12) * w[3]);
+                simd::store4(dst, KEEP_LAST ? simd::with_alpha(v, simd::load4(dst)) : v);
             }
             else
             {
@@ -167,7 +168,8 @@ namespace functional_fx_suite::core::resize
         });
     }
 
-    template <int CH> static void stretch_all(const image& src, const image& dst, const axis& ax, const axis& ay)
+    template <int CH, bool KEEP_LAST = false>
+    static void stretch_all(const image& src, const image& dst, const axis& ax, const axis& ay)
     {
         const rect& b = dst.bounds;
         const int row = ax.cells() * CH;
@@ -194,12 +196,12 @@ namespace functional_fx_suite::core::resize
                 float* d = dst.at(b.x0, b.y0 + y);
                 if (ax.resizes())
                 {
-                    stretch_row<CH>(ax, from, d, dst.channels);
+                    stretch_row<CH, KEEP_LAST>(ax, from, d, dst.channels);
                     continue;
                 }
                 for (int x = 0; x < ax.pixels(); ++x)
                 {
-                    std::copy_n(from + (static_cast<std::ptrdiff_t>(x) * CH), CH,
+                    std::copy_n(from + (static_cast<std::ptrdiff_t>(x) * CH), KEEP_LAST ? CH - 1 : CH,
                                 d + (static_cast<std::ptrdiff_t>(x) * dst.channels));
                 }
             }
@@ -212,8 +214,13 @@ namespace functional_fx_suite::core::resize
         BY_CHANNELS[static_cast<std::size_t>(dst.channels) - 1](src, area, dst, x, y);
     }
 
-    void stretch(const image& src, const image& dst, const axis& x, const axis& y)
+    void stretch(const image& src, const image& dst, const axis& x, const axis& y, int channels)
     {
+        if (src.channels == 4 && dst.channels == 4 && channels == 3)
+        {
+            stretch_all<4, true>(src, dst, x, y);
+            return;
+        }
         constexpr std::array BY_CHANNELS{stretch_all<1>, stretch_all<2>, stretch_all<3>, stretch_all<4>};
         BY_CHANNELS[static_cast<std::size_t>(src.channels) - 1](src, dst, x, y);
     }

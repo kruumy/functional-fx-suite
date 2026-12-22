@@ -33,16 +33,23 @@ namespace functional_fx_suite::core::sample
         case wrap::none:
             return false;
         case wrap::tile:
-            r %= n;
-            r += r < 0 ? n : 0;
+            r += r < 0 ? n : -n;
+            if (r < 0 || r >= n)
+            {
+                r %= n;
+                r += r < 0 ? n : 0;
+            }
             break;
-        case wrap::reflect: {
-            const int period = 2 * n;
-            r %= period;
-            r += r < 0 ? period : 0;
-            r = r >= n ? period - 1 - r : r;
+        case wrap::reflect:
+            r = r < 0 ? -1 - r : (2 * n) - 1 - r;
+            if (r < 0 || r >= n)
+            {
+                const int period = 2 * n;
+                r %= period;
+                r += r < 0 ? period : 0;
+                r = r >= n ? period - 1 - r : r;
+            }
             break;
-        }
         }
         i = lo + r;
         return true;
@@ -109,6 +116,43 @@ namespace functional_fx_suite::core::sample
         return out;
     }
 
+    // bilinear_any() of a 4-channel image for a position counted from the corner of its bounds
+    [[nodiscard]] FFX_INLINE simd::f4 near_edge4(const image& img, float x, float y, wrap mode)
+    {
+        const int w = img.bounds.width();
+        const int h = img.bounds.height();
+        if (w <= 0 || h <= 0)
+        {
+            return simd::f4{};
+        }
+        // keeps the float -> int conversion defined for wild coordinates
+        constexpr float LIMIT = 1e8f;
+        const float fx = std::clamp(x - 0.5f, -LIMIT, LIMIT);
+        const float fy = std::clamp(y - 0.5f, -LIMIT, LIMIT);
+        const float flx = std::floor(fx);
+        const float fly = std::floor(fy);
+        const float tx = fx - flx;
+        const float ty = fy - fly;
+        std::array<int, 2> xs{static_cast<int>(flx), static_cast<int>(flx) + 1};
+        std::array<int, 2> ys{static_cast<int>(fly), static_cast<int>(fly) + 1};
+        // a texel outside stands for nothing: any one inside with no weight
+        const auto weigh = [mode](int& i, int n, float weight) {
+            const bool known = resolve(i, 0, n, mode);
+            i = known ? i : 0;
+            return known ? weight : 0.0f;
+        };
+        const float left = weigh(xs[0], w, 1.0f - tx);
+        const float right = weigh(xs[1], w, tx);
+        const float top = weigh(ys[0], h, 1.0f - ty);
+        const float bottom = weigh(ys[1], h, ty);
+        const float* a = img.data + (ys[0] * img.stride);
+        const float* b = img.data + (ys[1] * img.stride);
+        const std::ptrdiff_t x0 = static_cast<std::ptrdiff_t>(xs[0]) * 4;
+        const std::ptrdiff_t x1 = static_cast<std::ptrdiff_t>(xs[1]) * 4;
+        return (((simd::load4(a + x0) * left) + (simd::load4(a + x1) * right)) * top) +
+               (((simd::load4(b + x0) * left) + (simd::load4(b + x1) * right)) * bottom);
+    }
+
     // the 2 x 2 texels at p mixed down their columns by ty: the left result, then the right one. The caller has checked
     // that all four exist
     [[nodiscard]] FFX_INLINE simd::f8 mix_rows(const float* p, std::ptrdiff_t stride, float ty)
@@ -154,9 +198,7 @@ namespace functional_fx_suite::core::sample
             return mix_texels(img.data + (iy * img.stride) + (static_cast<std::ptrdiff_t>(ix) * 4), img.stride,
                               fx - static_cast<float>(ix), fy - static_cast<float>(iy));
         }
-        const pixel p = bilinear_any(img, static_cast<double>(x) + img.bounds.x0, static_cast<double>(y) + img.bounds.y0,
-                                     mode);
-        return simd::load4(p.data());
+        return near_edge4(img, x, y, mode);
     }
 
     // bilinear sample at continuous pixel position (pixel i spans [i, i + 1))
