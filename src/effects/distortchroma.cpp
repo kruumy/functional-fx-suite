@@ -59,34 +59,16 @@ namespace functional_fx_suite::effects::distortchroma
         const core::buffer lens = core::warp::lens(args, blur_lens, v.scalar(p::amount) * (blur_lens + 0.1));
         const core::buffer matte = core::mask::build(args, core::mask::luma_or_alpha(v.choice(p::matte_use)),
                                                      v.scalar(p::blur_matte), v.toggle(p::invert_matte));
-        const core::warp::vec2 rel{v.scalar(p::amount_rel_x), v.scalar(p::amount_rel_y)};
-        const double turns = v.scalar(p::rotate_warp_dir) / 360.0;
-        const auto offset = [&](int x, int y) {
-            const auto g = core::warp::lens_gradient(lens.view(), x, y);
-            const auto d = core::warp::rotate({rel[0] * g[0], rel[1] * g[1]}, turns);
-            const double m = core::warp::matte(matte.view(), x, y);
-            return core::warp::vec2{d[0] * m, d[1] * m};
-        };
-        // red end of the spectrum at Warp Red times the offset, blue end at Warp Blue times it
-        const auto end_field = [&](double k) {
-            return core::warp::field(args, [&](int x, int y, const core::warp::vec2& xy) {
-                const auto d = offset(x, y);
-                return core::warp::vec2{xy[0] + k * d[0], xy[1] + k * d[1]};
-            });
-        };
-        const core::buffer from = end_field(v.scalar(p::warp_red));
-        const core::buffer to = end_field(v.scalar(p::warp_blue));
+        const core::buffer offsets =
+            core::warp::offsets(args, lens.view(), {v.scalar(p::amount_rel_x), v.scalar(p::amount_rel_y)},
+                                core::warp::rotation(v.scalar(p::rotate_warp_dir) / 360.0), matte.view());
         const std::array colors{v.vec(p::color1), v.vec(p::color2), v.vec(p::color3)};
         const auto weights = core::warp::spectrum(v.whole(p::steps), colors, v.toggle(p::white_balance), 1.0);
         const core::warp::source src(args.src, static_cast<core::sample::wrap>(v.choice(p::wrap)), v.toggle(p::filter));
 
-        const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            const auto px = core::warp::chroma(src, core::warp::at(from.view(), x, y), core::warp::at(to.view(), x, y),
-                                               core::warp::footprint(from.view(), x, y),
-                                               core::warp::footprint(to.view(), x, y), weights);
-            std::copy(px.begin(), px.end(), dst.at(x, y));
-        });
+        // red end of the spectrum at Warp Red times the offset, blue end at Warp Blue times it
+        core::warp::chroma(args, core::warp::offset_rows{&offsets.view(), v.scalar_f(p::warp_red)},
+                           core::warp::offset_rows{&offsets.view(), v.scalar_f(p::warp_blue)}, src, weights);
     }
 
     const core::effect& get()

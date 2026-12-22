@@ -136,19 +136,25 @@ namespace functional_fx_suite::effects::heatdistortion
         const core::buffer blurred = core::buffer::copy_of(args.src);
         core::blur::gaussian(blurred.view(), diffusion, diffusion, core::blur::edge::reflect);
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            const vec2 at = core::warp::at(warp.view(), x, y);
-            core::sample::pixel px = src.at(at, core::warp::footprint(warp.view(), x, y));
-            const float w = *bl.at(x, y);
-            if (w > 0.0f)
+        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+            const core::warp::field_rows rows{&warp.view()};
+            core::warp::row_walk<core::warp::field_rows> walk(rows, dst.bounds.width(), src.filtered());
+            for (int y = y_begin; y < y_end; ++y)
             {
-                const core::sample::pixel soft = core::sample::bilinear(blurred.view(), at[0], at[1], wrap);
-                for (std::size_t c = 0; c < 4; ++c)
+                walk.go(y);
+                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
                 {
-                    px[c] += (soft[c] - px[c]) * w;
+                    const int i = x - dst.bounds.x0;
+                    const float* at = walk.at(i);
+                    core::simd::f4 px = src.at(at[0], at[1], src.filtered() ? walk.footprint(i) : 0.0f);
+                    const float w = *bl.at(x, y);
+                    if (w > 0.0f)
+                    {
+                        px += (core::sample::bilinear4(blurred.view(), at[0], at[1], wrap) - px) * w;
+                    }
+                    core::simd::store4(dst.at(x, y), px);
                 }
             }
-            std::copy(px.begin(), px.end(), dst.at(x, y));
         });
     }
 

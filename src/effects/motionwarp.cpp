@@ -82,7 +82,7 @@ namespace functional_fx_suite::effects::motionwarp
         const core::buffer matte = core::mask::build(args, core::mask::luma_or_alpha(v.choice(p::matte_use)),
                                                      v.scalar(p::blur_matte), v.toggle(p::invert_matte));
         const double amount = v.scalar(p::amount);
-        const double turns = v.scalar(p::direction) / -360.0;
+        const core::warp::rotation turn(v.scalar(p::direction) / -360.0);
         const double threshold = v.scalar(p::threshold) * core::XY_PER_FRAME_UNIT;
         const double xy_per_px = core::XY_PER_FRAME_UNIT / args.geometry.width;
 
@@ -90,10 +90,10 @@ namespace functional_fx_suite::effects::motionwarp
             const float* f =
                 fl.at(std::clamp(x, fl.bounds.x0, fl.bounds.x1 - 1), std::clamp(y, fl.bounds.y0, fl.bounds.y1 - 1));
             const vec2 m{f[0] * xy_per_px, -f[1] * xy_per_px};
-            const double len = std::hypot(m[0], m[1]);
+            const double len = std::sqrt((m[0] * m[0]) + (m[1] * m[1]));
             // Threshold shrinks every motion by itself, so the cut-off has no hard edge
             const double keep = len > threshold ? (len - threshold) / len : 0.0;
-            const vec2 d = core::warp::rotate(m, turns);
+            const vec2 d = turn(m);
             const double k = amount * keep * core::warp::matte(matte.view(), x, y);
             return vec2{xy[0] - (k * d[0]), xy[1] - (k * d[1])};
         });
@@ -107,9 +107,8 @@ namespace functional_fx_suite::effects::motionwarp
         core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
             const vec2 c{x + 0.5, y + 0.5};
             const vec2 back = core::warp::at(warp.view(), x, y);
-            const core::sample::pixel px =
-                core::warp::line(src, c, {(2.0 * c[0]) - back[0], (2.0 * c[1]) - back[1]}, 1.0, 0.0, 0);
-            std::copy(px.begin(), px.end(), dst.at(x, y));
+            core::simd::store4(dst.at(x, y), core::warp::line(src, c, {(2.0 * c[0]) - back[0], (2.0 * c[1]) - back[1]},
+                                                              1.0f, 0.0f, 0));
         });
     }
 

@@ -61,7 +61,7 @@ namespace functional_fx_suite::effects::warppuddle
         const core::warp::vec2 center{v.vec(p::center)[0] * core::XY_PER_FRAME_UNIT,
                                       v.vec(p::center)[1] * core::XY_PER_FRAME_UNIT};
         const double phase = v.scalar(p::phase_start) + v.scalar(p::phase_speed) * args.time;
-        const double turns = v.scalar(p::rotate_puddle) / -360.0;
+        const core::warp::rotation turn(v.scalar(p::rotate_puddle) / -360.0);
         const double z = v.scalar(p::z_dist);
         const double inv_height = 1.0 / v.scalar(p::rel_height);
         const double freq = v.scalar(p::frequency);
@@ -75,13 +75,13 @@ namespace functional_fx_suite::effects::warppuddle
 
         const core::buffer field = core::warp::field(args, [&](int x, int y, const core::warp::vec2& xy) {
             const core::warp::vec2 d{xy[0] - center[0], xy[1] - center[1]};
-            const auto r = core::warp::rotate(d, turns);
-            const double dist = std::hypot(r[0] * z, r[1] * z * inv_height);
+            const auto r = turn(d);
+            const double dist = std::sqrt((r[0] * z * r[0] * z) + (r[1] * z * inv_height * r[1] * z * inv_height));
             // waves fade in across the inner softness band and out across the outer one (ncos ramp)
             const double ramp = std::clamp(
                 std::min((dist - inner_start) * (0.5 / inner_soft), (outer_end - dist) * (0.5 / outer_soft)), 0.0, 0.5);
             const double fade = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * ramp);
-            const double len = std::hypot(d[0], d[1]);
+            const double len = std::sqrt((d[0] * d[0]) + (d[1] * d[1]));
             const double wave = std::sin(2.0 * std::numbers::pi * (freq * dist - phase)) * amplitude * fade *
                                 core::warp::matte(matte.view(), x, y);
             const double k = len > 0.0 ? wave / len : 0.0;

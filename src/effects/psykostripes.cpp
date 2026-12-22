@@ -69,7 +69,7 @@ namespace functional_fx_suite::effects::psykostripes
         const core::psyko::settings s = core::psyko::read_settings<p>(args);
         // Stripe Mag along Stripe Dir: the stripes ramp along this vector
         const double turns = v.scalar(p::stripe_dir) / 360.0;
-        const core::warp::vec2 grad = core::warp::rotate({v.scalar(p::stripe_mag), 0.0}, turns);
+        const core::warp::vec2 grad = core::warp::rotation(turns)({v.scalar(p::stripe_mag), 0.0});
         core::psyko::render(args, s, [&](const core::warp::vec2& xy) { return (xy[0] * grad[0]) + (xy[1] * grad[1]); });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),

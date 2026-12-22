@@ -1,66 +1,56 @@
 #include "core/mip.hpp"
 #include "core/parallel.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <stdexcept>
 
 namespace functional_fx_suite::core
 {
     mip::mip(const image& src, int max_levels) : origin_x_(src.bounds.x0), origin_y_(src.bounds.y0)
     {
-        const rect local{0, 0, src.bounds.width(), src.bounds.height()};
-        buffer& base = levels_.emplace_back(local, 4);
-        const int copy_channels = std::min(src.channels, 4);
-        parallel::for_pixels(local, [&](int x, int y) {
-            std::copy_n(src.at(src.bounds.x0 + x, src.bounds.y0 + y), copy_channels, base.view().at(x, y));
-        });
-        while (levels() < max_levels &&
-               (levels_.back().view().bounds.width() > 1 || levels_.back().view().bounds.height() > 1))
+        if (src.channels != 4)
         {
-            buffer next = downsample(levels_.back().view());
-            levels_.push_back(std::move(next));
+            throw std::invalid_argument("pyramids take 4-channel images");
+        }
+        levels_.push_back(image{src.data, rect{0, 0, src.bounds.width(), src.bounds.height()}, src.stride, 4});
+        while (levels() < max_levels && (levels_.back().bounds.width() > 1 || levels_.back().bounds.height() > 1))
+        {
+            store_.push_back(downsample(levels_.back()));
+            levels_.push_back(store_.back().view());
         }
     }
 
     buffer mip::downsample(const image& src)
     {
-        const int w = (src.bounds.width() + 1) / 2;
-        const int h = (src.bounds.height() + 1) / 2;
-        buffer out(rect{0, 0, w, h}, 4);
+        const int sw = src.bounds.width();
+        const int sh = src.bounds.height();
+        const int w = (sw + 1) / 2;
+        const int h = (sh + 1) / 2;
+        buffer out = buffer::uninitialized(rect{0, 0, w, h}, 4);
         const image& dst = out.view();
-        parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            // missing odd-edge texels count as transparent, like the blur
-            float* d = dst.at(x, y);
-            for (int j = 0; j < 2; ++j)
+        parallel::for_range(0, h, [&](int y_begin, int y_end) {
+            for (int y = y_begin; y < y_end; ++y)
             {
-                const int sy = 2 * y + j;
-                if (sy >= src.bounds.height())
+                // missing odd-edge texels count as transparent, like the blur
+                const float* a = src.row(2 * y);
+                const bool pair = (2 * y) + 1 < sh;
+                const float* b = pair ? src.row((2 * y) + 1) : a;
+                const float weight = pair ? 0.25f : 0.125f;
+                float* d = dst.row(y);
+                for (int x = 0; x < sw / 2; ++x, a += 8, b += 8, d += 4)
                 {
-                    continue;
+                    const simd::f4 sum = simd::load4(a) + simd::load4(a + 4) + simd::load4(b) + simd::load4(b + 4);
+                    simd::store4(d, sum * weight);
                 }
-                for (int i = 0; i < 2; ++i)
+                if (sw % 2 != 0)
                 {
-                    const int sx = 2 * x + i;
-                    if (sx >= src.bounds.width())
-                    {
-                        continue;
-                    }
-                    const float* s = src.at(sx, sy);
-                    for (int c = 0; c < 4; ++c)
-                    {
-                        d[c] += 0.25f * s[c];
-                    }
+                    simd::store4(d, (simd::load4(a) + simd::load4(b)) * weight);
                 }
             }
         });
         return out;
-    }
-
-    sample::pixel mip::lookup_level(double x, double y, int l, sample::wrap mode) const
-    {
-        l = std::clamp(l, 0, levels() - 1);
-        const double s = 1.0 / static_cast<double>(1 << l);
-        return sample::bilinear(level(l), (x - origin_x_) * s, (y - origin_y_) * s, mode);
     }
 
     buffer box_mean(const image& src, int k)

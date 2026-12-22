@@ -64,14 +64,14 @@ namespace functional_fx_suite::effects::warpchroma
     struct transform
     {
         core::warp::vec2 center;
-        double turns;
+        core::warp::rotation turn;
         double z_dist;
         core::warp::vec2 shift;
 
         // rotate(xy - center) * z_dist + (center - shift), the xy this transform reads from
         [[nodiscard]] core::warp::vec2 apply(const core::warp::vec2& xy) const
         {
-            const auto r = core::warp::rotate({xy[0] - center[0], xy[1] - center[1]}, turns);
+            const auto r = turn({xy[0] - center[0], xy[1] - center[1]});
             return {r[0] * z_dist + center[0] - shift[0], r[1] * z_dist + center[1] - shift[1]};
         }
     };
@@ -82,11 +82,11 @@ namespace functional_fx_suite::effects::warpchroma
         const core::warp::vec2 center{v.vec(p::center)[0] * core::XY_PER_FRAME_UNIT,
                                       v.vec(p::center)[1] * core::XY_PER_FRAME_UNIT};
         const transform from{center,
-                             v.scalar(p::from_rotate) / -360.0,
+                             core::warp::rotation(v.scalar(p::from_rotate) / -360.0),
                              v.scalar(p::from_z_dist),
                              {v.scalar(p::from_shift_x), v.scalar(p::from_shift_y)}};
         const transform to{center,
-                           v.scalar(p::to_rotate) / -360.0,
+                           core::warp::rotation(v.scalar(p::to_rotate) / -360.0),
                            v.scalar(p::to_z_dist),
                            {v.scalar(p::to_shift_x), v.scalar(p::to_shift_y)}};
         const core::buffer matte = core::mask::build(args, core::mask::luma_or_alpha(v.choice(p::matte_use)),
@@ -107,13 +107,8 @@ namespace functional_fx_suite::effects::warpchroma
             core::warp::spectrum(v.whole(p::steps), colors, v.toggle(p::white_balance), v.scalar(p::brightness));
         const core::warp::source src(args.src, static_cast<core::sample::wrap>(v.choice(p::wrap)), v.toggle(p::filter));
 
-        const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            const auto px = core::warp::chroma(
-                src, core::warp::at(from_field.view(), x, y), core::warp::at(to_field.view(), x, y),
-                core::warp::footprint(from_field.view(), x, y), core::warp::footprint(to_field.view(), x, y), weights);
-            std::copy(px.begin(), px.end(), dst.at(x, y));
-        });
+        core::warp::chroma(args, core::warp::field_rows{&from_field.view()}, core::warp::field_rows{&to_field.view()}, src,
+                           weights);
     }
 
     const core::effect& get()

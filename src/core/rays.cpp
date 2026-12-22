@@ -1,9 +1,11 @@
 #include "core/rays.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/mip.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
 #include "core/sample.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -40,44 +42,61 @@ namespace functional_fx_suite::core::rays
         return (1.0 - s.bias) + (2.0 * s.bias - 1.0) * t;
     }
 
-    // integrates the generator along one pixel's ray path; `length` is the fraction of the way to the centre
-    static std::array<float, 3> trace(const mip& gen, const frame& f, const path& s, double length, double nx,
-                                      double ny)
-    {
-        const double reach = 1.0 - length;
-        const double rev = std::min(1.0, -length * s.shape.reverse);
-        const double from_x = s.cx + (nx - s.cx) * (1.0 - rev);
-        const double from_y = s.cy + (ny - s.cy) * (1.0 - rev);
-        const double to_x = s.cx + (nx - s.cx) * reach;
-        const double to_y = s.cy + (ny - s.cy) * reach;
-        const double path_px = std::hypot(to_x - from_x, to_y - from_y) * f.width;
+    // taps about four pixels apart, read from a pyramid level blurred to match
+    static constexpr int MAX_TAPS = 64;
+    static constexpr double TAP_SPACING = 4.0;
 
-        // taps about four pixels apart, read from a pyramid level blurred to match
-        constexpr int MAX_TAPS = 64;
-        constexpr double TAP_SPACING = 4.0;
-        const int taps = std::clamp(static_cast<int>(std::ceil(path_px / TAP_SPACING)), 1, MAX_TAPS);
-        const auto level = static_cast<int>(std::lround(std::log2(std::max(path_px / taps, 1.0))));
-        std::array<float, 3> sum{};
-        float weights = 0.0f;
-        for (int i = 0; i < taps; ++i)
+    // the tap weights of every tap count, each set scaled to sum to the brightness: a weighted mean along the path, so
+    // the bias shapes the falloff without changing overall brightness
+    class tap_weights
+    {
+      public:
+        explicit tap_weights(const ray_shape& s) : w_(static_cast<std::size_t>(MAX_TAPS + 1) * MAX_TAPS)
         {
-            const double t = (i + 0.5) / taps;
-            const auto px = gen.lookup_level(f.to_px_x(from_x + (to_x - from_x) * t),
-                                             f.to_px_y(from_y + (to_y - from_y) * t), level);
-            const auto w = static_cast<float>(weight(s.shape, t));
-            weights += w;
-            for (int c = 0; c < 3; ++c)
+            for (int taps = 1; taps <= MAX_TAPS; ++taps)
             {
-                sum[c] += w * px[c];
+                float* w = w_.data() + (static_cast<std::ptrdiff_t>(taps) * MAX_TAPS);
+                float total = 0.0f;
+                for (int i = 0; i < taps; ++i)
+                {
+                    w[i] = static_cast<float>(weight(s, (i + 0.5) / taps));
+                    total += w[i];
+                }
+                const float scale = total > 0.0f ? static_cast<float>(s.brightness) / total : 0.0f;
+                std::for_each(w, w + taps, [scale](float& v) { v *= scale; });
             }
         }
-        // weighted mean along the path: the bias shapes the falloff without changing overall brightness
-        const float scale = weights > 0.0f ? static_cast<float>(s.shape.brightness) / weights : 0.0f;
-        for (float& c : sum)
+        [[nodiscard]] const float* of(int taps) const
         {
-            c *= scale;
+            return w_.data() + (static_cast<std::ptrdiff_t>(taps) * MAX_TAPS);
         }
-        return sum;
+
+      private:
+        std::vector<float> w_;
+    };
+
+    // integrates the generator along one pixel's ray path; `length` is the fraction of the way to the centre, and
+    // positions are pixels
+    FFX_INLINE simd::f4 trace(const mip& gen, const tap_weights& weights, double cx, double cy, double length,
+                              double reverse, double x, double y)
+    {
+        const double reach = 1.0 - length;
+        const double rev = std::min(1.0, -length * reverse);
+        const double dx = x - cx;
+        const double dy = y - cy;
+        const double from_x = cx + dx * (1.0 - rev);
+        const double from_y = cy + dy * (1.0 - rev);
+        // from there to the point `reach` of the way out from the centre
+        const double span = reach - (1.0 - rev);
+        const double path_px = std::sqrt((dx * dx) + (dy * dy)) * std::abs(span);
+
+        const int taps = std::clamp(static_cast<int>(std::ceil(path_px / TAP_SPACING)), 1, MAX_TAPS);
+        // round(log2(px per tap))
+        const auto per_tap = static_cast<float>(std::max(path_px / taps, 1.0));
+        const int level = std::min(static_cast<int>(fastmath::log2(per_tap) + 0.5f), gen.levels() - 1);
+        const double step = span / taps;
+        return gen.line_sum(from_x + (dx * step * 0.5), from_y + (dy * step * 0.5), dx * step, dy * step, taps,
+                            weights.of(taps), level, sample::wrap::none);
     }
 
     buffer streak(const render_args& args, const path& s, const image& gen)
@@ -85,28 +104,32 @@ namespace functional_fx_suite::core::rays
         const int step = 1 << s.res_level;
         const rect& b = args.src.bounds;
         const rect grid{0, 0, (b.width() + step - 1) / step, (b.height() + step - 1) / step};
-        buffer out(grid, 4);
+        buffer out = buffer::uninitialized(grid, 4);
         constexpr int MIP_LEVELS = 12;
         const mip pyramid(gen, MIP_LEVELS);
+        const tap_weights weights(s.shape);
+        const double cx = args.geometry.to_px_x(s.cx);
+        const double cy = args.geometry.to_px_y(s.cy);
         const bool same_length = s.lengths[0] == s.lengths[1] && s.lengths[1] == s.lengths[2];
         parallel::for_range(0, grid.y1, [&](int y_begin, int y_end) {
             for (int gy = y_begin; gy < y_end; ++gy)
             {
-                const double ny = args.geometry.to_ny(b.y0 + (gy + 0.5) * step);
-                for (int gx = 0; gx < grid.x1; ++gx)
+                const double y = b.y0 + (gy + 0.5) * step;
+                float* d = out.view().at(0, gy);
+                for (int gx = 0; gx < grid.x1; ++gx, d += 4)
                 {
-                    const double nx = args.geometry.to_nx(b.x0 + (gx + 0.5) * step);
-                    float* d = out.view().at(gx, gy);
+                    const double x = b.x0 + (gx + 0.5) * step;
                     if (same_length)
                     {
-                        const auto r = trace(pyramid, args.geometry, s, s.lengths[0], nx, ny);
-                        std::copy(r.begin(), r.end(), d);
+                        simd::store4(d, trace(pyramid, weights, cx, cy, s.lengths[0], s.shape.reverse, x, y));
+                        d[3] = 0.0f;
                         continue;
                     }
                     for (int c = 0; c < 3; ++c)
                     {
-                        d[c] = trace(pyramid, args.geometry, s, s.lengths[c], nx, ny)[c];
+                        d[c] = trace(pyramid, weights, cx, cy, s.lengths[c], s.shape.reverse, x, y)[c];
                     }
+                    d[3] = 0.0f;
                 }
             }
         });
