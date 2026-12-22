@@ -171,6 +171,48 @@ namespace functional_fx_suite::core::sample
         return out;
     }
 
+    // out = bilinear() without wrapping at (x + i, y) for n pixels of an image with CH channels: the same mix of four
+    // texels all along
+    template <int CH> FFX_INLINE void shifted_row(const image& img, double x, double y, float* out, int n)
+    {
+        const rect& b = img.bounds;
+        constexpr double LIMIT = 1e8;
+        const double fx = std::clamp(x - 0.5, -LIMIT, LIMIT);
+        const double fy = std::clamp(y - 0.5, -LIMIT, LIMIT);
+        const int ix = static_cast<int>(std::floor(fx));
+        const int iy = static_cast<int>(std::floor(fy));
+        const auto tx = static_cast<float>(fx - ix);
+        const auto ty = static_cast<float>(fy - iy);
+        const auto inside = [&](int row) { return row >= b.y0 && row < b.y1; };
+        // pixels with both columns inside; those around them have one or none
+        const int begin = inside(iy) || inside(iy + 1) ? std::clamp(b.x0 - ix, 0, n) : n;
+        const int end = std::max(std::clamp(b.x1 - 1 - ix, 0, n), begin);
+        const auto edge = [&](int from, int to) {
+            for (int i = from; i < to; ++i)
+            {
+                const pixel p = bilinear_any(img, x + i, y, wrap::none);
+                std::copy_n(p.data(), CH, out + (static_cast<std::ptrdiff_t>(i) * CH));
+            }
+        };
+        edge(0, begin);
+        edge(end, n);
+        if (begin == end)
+        {
+            return;
+        }
+        // a missing row counts nothing, so the other one can stand in for it
+        const float* top = img.at(ix + begin, inside(iy) ? iy : iy + 1);
+        const float* bottom = img.at(ix + begin, inside(iy + 1) ? iy + 1 : iy);
+        const float wt = inside(iy) ? 1.0f - ty : 0.0f;
+        const float wb = inside(iy + 1) ? ty : 0.0f;
+        const std::array<float, 4> w{(1.0f - tx) * wt, tx * wt, (1.0f - tx) * wb, tx * wb};
+        float* o = out + (static_cast<std::ptrdiff_t>(begin) * CH);
+        for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(end - begin) * CH; ++i)
+        {
+            o[i] = (top[i] * w[0]) + (top[i + CH] * w[1]) + (bottom[i] * w[2]) + (bottom[i + CH] * w[3]);
+        }
+    }
+
     // the sum of `n` taps of a 4-channel image times w[i], the first at (x, y) and each (dx, dy) on from the last
     [[nodiscard]] FFX_INLINE simd::f4 line_sum(const image& img, double x, double y, double dx, double dy, int n,
                                                const float* w, wrap mode)

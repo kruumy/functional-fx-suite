@@ -4,7 +4,8 @@
 #include "core/edges.hpp"
 #include "core/halftone.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/memory.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -100,34 +101,28 @@ namespace functional_fx_suite::effects::halftonecolor
         const float saturation = v.scalar_f(p::saturation);
 
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+        const core::rect in = core::rows::clear_outside(dst, args.src.bounds);
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            const int n = in.width();
+            const core::memory::scratch<float> planes(static_cast<std::size_t>(std::max(n, 0)) * 3);
             for (int y = y_begin; y < y_end; ++y)
             {
+                const double nx = f.to_nx(in.x0 + 0.5) * scale_x;
                 const double ny = f.to_ny(y + 0.5) * scale_y;
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
+                for (int c = 0; c < 3; ++c)
                 {
-                    float* d = dst.at(x, y);
-                    if (!args.src.bounds.contains(x, y))
+                    float* o = planes.data() + (static_cast<std::ptrdiff_t>(c) * n);
+                    const float* level = s.at(in.x0, y) + c;
+                    core::halftone::dot_row(nx - shift_x[c], scale_x / f.width, ny - shift_y[c], cos_t, sin_t, o, n);
+                    for (int x = 0; x < n; ++x)
                     {
-                        std::fill_n(d, 4, 0.0f);
-                        continue;
+                        const float tone = core::color::lerp(-1.0f, 1.0f / s1, level[x * 3] - darken);
+                        o[x] = std::clamp(((rgb_dots ? 1.0f - o[x] : o[x]) + tone) * s1, 0.0f, 1.0f);
                     }
-                    const double nx = f.to_nx(x + 0.5) * scale_x;
-                    const float* in = s.at(x, y);
-                    core::color::rgb out{};
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        const double gx = nx - shift_x[c];
-                        const double gy = ny - shift_y[c];
-                        const float grad = core::halftone::dot(gx, gy, cos_t, sin_t);
-                        const float tone = core::color::lerp(-1.0f, 1.0f / s1, in[c] - darken);
-                        out[c] = std::clamp(((rgb_dots ? 1.0f - grad : grad) + tone) * s1, 0.0f, 1.0f);
-                    }
-                    out = core::color::sat_scale(out, saturation);
-                    const float a = args.src.at(x, y)[3];
-                    std::ranges::transform(out, d, [a](float c) { return c * a; });
-                    d[3] = a;
                 }
+                const float* r = planes.data();
+                core::color::write_row(r, r + n, r + (static_cast<std::ptrdiff_t>(n) * 2), saturation,
+                                       args.src.at(in.x0, y), dst.at(in.x0, y), n);
             }
         });
 

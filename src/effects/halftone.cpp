@@ -1,10 +1,10 @@
 #include "effects/halftone.hpp"
 #include "core/blur.hpp"
 #include "core/color.hpp"
-#include "core/edges.hpp"
 #include "core/halftone.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/memory.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -57,14 +57,19 @@ namespace functional_fx_suite::effects::halftone
     {
         const core::param_values& v = *args.params;
         const core::frame& f = args.geometry;
-        const core::buffer straight = core::edges::straight_rgb(args.src);
-        const core::image& s = straight.view();
-        core::buffer mono(s.bounds, 1);
+        const core::rect& b = args.src.bounds;
+        const core::buffer mono = core::buffer::uninitialized(b, 1);
         const core::image& bw = mono.view();
-        core::parallel::for_pixels(s.bounds, [&](int x, int y) {
-            const float* c = s.at(x, y);
-            *bw.at(x, y) = core::color::luma(c[0], c[1], c[2]);
+        core::rows::each(b, [&](int y) {
+            const float* s = args.src.at(b.x0, y);
+            float* o = bw.at(b.x0, y);
+            for (int x = 0; x < b.width(); ++x, s += 4)
+            {
+                const float inv = s[3] > 0.0f ? 1.0f / s[3] : 0.0f;
+                o[x] = core::color::luma(s[0], s[1], s[2]) * inv;
+            }
         });
+
         const double amount = core::blur::amount_px(v.scalar(p::smooth_source), f);
         core::blur::gaussian(bw, amount, amount);
 
@@ -84,28 +89,34 @@ namespace functional_fx_suite::effects::halftone
         const auto& c1 = v.vec(p::color1);
 
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+        const core::rect in = core::rows::clear_outside(dst, b);
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            const int n = in.width();
+            const core::memory::scratch<float> grad(static_cast<std::size_t>(std::max(n, 0)));
+            std::array<float, 3> from{};
+            std::array<float, 3> by{};
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                from[c] = static_cast<float>(c0[c]);
+                by[c] = static_cast<float>(c1[c]) - from[c];
+            }
             for (int y = y_begin; y < y_end; ++y)
             {
-                const double gy = f.to_ny(y + 0.5) * scale_y - shift_y;
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
+                core::halftone::dot_row((f.to_nx(in.x0 + 0.5) * scale_x) - shift_x, scale_x / f.width,
+                                        (f.to_ny(y + 0.5) * scale_y) - shift_y, cos_t, sin_t, grad.data(), n);
+                const float* g = grad.data();
+                const float* l = bw.at(in.x0, y);
+                const float* s = args.src.at(in.x0, y);
+                float* d = dst.at(in.x0, y);
+                for (int x = 0; x < n; ++x)
                 {
-                    float* d = dst.at(x, y);
-                    if (!args.src.bounds.contains(x, y))
-                    {
-                        std::fill_n(d, 4, 0.0f);
-                        continue;
-                    }
-                    const double gx = f.to_nx(x + 0.5) * scale_x - shift_x;
-                    const float grad = core::halftone::dot(gx, gy, cos_t, sin_t);
-                    const float tone = core::color::lerp(-1.0f, 1.0f / s1, *bw.at(x, y) - darken);
-                    const float t = ((white ? 1.0f - grad : grad) + tone) * s1;
-                    const float a = args.src.at(x, y)[3];
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        d[c] = core::color::dissolve(static_cast<float>(c0[c]), static_cast<float>(c1[c]), t) * a;
-                    }
-                    d[3] = a;
+                    const float tone = core::color::lerp(-1.0f, 1.0f / s1, l[x] - darken);
+                    const float t = std::clamp(((white ? 1.0f - g[x] : g[x]) + tone) * s1, 0.0f, 1.0f);
+                    const float a = s[(x * 4) + 3];
+                    d[x * 4] = (from[0] + (by[0] * t)) * a;
+                    d[(x * 4) + 1] = (from[1] + (by[1] * t)) * a;
+                    d[(x * 4) + 2] = (from[2] + (by[2] * t)) * a;
+                    d[(x * 4) + 3] = a;
                 }
             }
         });

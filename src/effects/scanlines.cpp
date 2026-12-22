@@ -2,9 +2,11 @@
 #include "core/blur.hpp"
 #include "core/color.hpp"
 #include "core/edges.hpp"
+#include "core/fastmath.hpp"
 #include "core/mask.hpp"
+#include "core/memory.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -95,43 +97,46 @@ namespace functional_fx_suite::effects::scanlines
         }
 
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+        const core::rect in = core::rows::clear_outside(dst, args.src.bounds);
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            const int n = in.width();
+            core::noise::row_noise cache;
+            const core::memory::scratch<float> planes(static_cast<std::size_t>(std::max(n, 0)) * 4);
+            float* noise = planes.data() + (static_cast<std::ptrdiff_t>(n) * 3);
+            std::fill_n(noise, n, 0.0f);
+            const double step = core::XY_PER_FRAME_UNIT / f.width;
+            const double rx = core::XY_PER_FRAME_UNIT * f.to_nx(in.x0 + 0.5);
             for (int y = y_begin; y < y_end; ++y)
             {
                 const double ry = core::XY_PER_FRAME_UNIT * f.to_ny(y + 0.5);
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
+                const double across = (rx * sin_t + ry * cos_t) * freq;
+                const double along = step * sin_t * freq;
+                for (int c = 0; c < 3; ++c)
                 {
-                    float* d = dst.at(x, y);
-                    if (!args.src.bounds.contains(x, y))
+                    if (add_noise != 0.0f)
                     {
-                        std::fill_n(d, 4, 0.0f);
-                        continue;
-                    }
-                    const double rx = core::XY_PER_FRAME_UNIT * f.to_nx(x + 0.5);
-                    const double across = (rx * sin_t + ry * cos_t) * freq;
-                    const float* c_in = s.at(x, y);
-                    core::color::rgb out{};
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        float noise = 0.0f;
-                        if (add_noise != 0.0f)
+                        cache.fbm_2d(seeds[c], rx * noise_freq, step * noise_freq, ry * noise_freq, 1, noise, n);
+                        for (int x = 0; x < n; ++x)
                         {
-                            const auto n =
-                                static_cast<float>(core::noise::value_2d(seeds[c], rx * noise_freq, ry * noise_freq));
-                            noise = add_noise * (n - 0.5f);
+                            noise[x] = add_noise * (noise[x] - 0.5f);
                         }
-                        const float i2 =
-                            2.0f * (core::color::gamma(c_in[c] * brightness * static_cast<float>(scale[c]), power) +
-                                    noise + offset);
-                        const auto wave = static_cast<float>(core::color::nsin(across + shift[c]));
-                        const float lines = wave * sharpness - (sharpness - 1.0f) * 0.5f;
-                        out[c] = core::color::dissolve(std::max(0.0f, i2 - 1.0f), std::min(1.0f, i2), lines);
                     }
-                    out = core::color::sat_scale(out, saturation);
-                    const float a = args.src.at(x, y)[3];
-                    std::ranges::transform(out, d, [a](float c) { return c * a; });
-                    d[3] = a;
+                    float* o = planes.data() + (static_cast<std::ptrdiff_t>(c) * n);
+                    const float* level = s.at(in.x0, y) + c;
+                    const float gain = brightness * static_cast<float>(scale[c]);
+                    for (int x = 0; x < n; ++x)
+                    {
+                        const float i2 =
+                            2.0f * (core::color::gamma(level[x * 3] * gain, power) + noise[x] + offset);
+                        const float wave =
+                            0.5f + (0.5f * core::fastmath::sin_turns(across + shift[c] + (along * x)));
+                        const float lines = std::clamp(wave * sharpness - (sharpness - 1.0f) * 0.5f, 0.0f, 1.0f);
+                        o[x] = core::color::lerp(std::max(0.0f, i2 - 1.0f), std::min(1.0f, i2), lines);
+                    }
                 }
+                const float* r = planes.data();
+                core::color::write_row(r, r + n, r + (static_cast<std::ptrdiff_t>(n) * 2), saturation,
+                                       args.src.at(in.x0, y), dst.at(in.x0, y), n);
             }
         });
 

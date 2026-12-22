@@ -98,6 +98,22 @@ namespace functional_fx_suite::core::color
         }
     }
 
+    // n RGBA pixels from rows of straight channels: sat_scale()d, times the alpha of `src`, which they keep
+    FFX_INLINE void write_row(const float* r, const float* g, const float* b, float saturation, const float* src,
+                              float* dst, int n)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const std::ptrdiff_t at = static_cast<std::ptrdiff_t>(i) * 4;
+            const float a = src[at + 3];
+            const rgb c = sat_scale({r[i], g[i], b[i]}, saturation);
+            dst[at] = c[0] * a;
+            dst[at + 1] = c[1] * a;
+            dst[at + 2] = c[2] * a;
+            dst[at + 3] = a;
+        }
+    }
+
     // a sine in turns mapped to 0..1
     [[nodiscard]] inline double nsin(double x)
     {

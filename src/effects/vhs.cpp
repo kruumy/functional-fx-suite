@@ -3,8 +3,9 @@
 #include "core/color.hpp"
 #include "core/damage.hpp"
 #include "core/mask.hpp"
+#include "core/memory.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <array>
@@ -208,19 +209,18 @@ namespace functional_fx_suite::effects::vhs
         float v = 0;
     };
 
-    static yuv to_yuv(const float* c)
+    FFX_INLINE static yuv to_yuv(const float* c)
     {
-        const double y = KR * c[0] + KG * c[1] + KB * c[2];
-        return {static_cast<float>(y), static_cast<float>(U_SCALE * (c[2] - y)),
-                static_cast<float>(V_SCALE * (c[0] - y))};
+        const float y = (static_cast<float>(KR) * c[0]) + (static_cast<float>(KG) * c[1]) + (static_cast<float>(KB) * c[2]);
+        return {y, static_cast<float>(U_SCALE) * (c[2] - y), static_cast<float>(V_SCALE) * (c[0] - y)};
     }
 
-    static core::color::rgb to_rgb(const yuv& c)
+    FFX_INLINE static core::color::rgb to_rgb(const yuv& c)
     {
-        const double r = c.y + c.v / V_SCALE;
-        const double b = c.y + c.u / U_SCALE;
-        const double g = (c.y - KR * r - KB * b) / KG;
-        return {static_cast<float>(r), static_cast<float>(g), static_cast<float>(b)};
+        const float r = c.y + (c.v * static_cast<float>(1.0 / V_SCALE));
+        const float b = c.y + (c.u * static_cast<float>(1.0 / U_SCALE));
+        const float g = (c.y - (static_cast<float>(KR) * r) - (static_cast<float>(KB) * b)) * static_cast<float>(1.0 / KG);
+        return {r, g, b};
     }
 
     // the tape grades: a lift, a gain, a soft knee on the highlights, a saturation scale, a hue turn and a color
@@ -253,14 +253,12 @@ namespace functional_fx_suite::effects::vhs
     }
 
     // values above the knee bend toward knee + (1 - knee), so highlights flatten instead of clipping
-    static float roll_off(float y, double knee)
+    FFX_INLINE static float roll_off(float y, float knee)
     {
-        if (knee >= 1.0 || y <= knee)
-        {
-            return y;
-        }
-        const double over = y - knee;
-        return static_cast<float>(knee + over / (1.0 + over / (1.0 - knee)));
+        const float room = 1.0f - knee;
+        const float over = std::max(y - knee, 0.0f);
+        const float bent = room > 0.0f ? knee + ((over * room) / (room + over)) : y;
+        return y <= knee ? y : bent;
     }
 
     // 1 at the centre of a band, smoothly 0 at half its height and beyond
@@ -705,22 +703,28 @@ namespace functional_fx_suite::effects::vhs
         const auto row = [&](int y) -> const row_info& { return rows[static_cast<std::size_t>(y - b.y0)]; };
 
         // the displaced picture split into premultiplied luma (Y, A) and color (U, V, A)
-        core::buffer luma(b, 2);
-        core::buffer chroma(b, 3);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const row_info& r = row(y);
-            const core::sample::pixel s =
-                core::sample::bilinear(src, x + 0.5 - r.dx, y + 0.5 - r.dy, core::sample::wrap::none);
-            const yuv c = to_yuv(s.data());
-            float* l = luma.view().at(x, y);
-            l[0] = c.y;
-            l[1] = s[3];
-            float* ch = chroma.view().at(x, y);
-            ch[0] = c.u;
-            ch[1] = c.v;
-            ch[2] = s[3];
+        const core::buffer luma = core::buffer::uninitialized(b, 2);
+        const core::buffer chroma = core::buffer::uninitialized(b, 3);
+        core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            const core::memory::scratch<float> moved(static_cast<std::size_t>(b.width()) * 4);
+            for (int y = y_begin; y < y_end; ++y)
+            {
+                const row_info& r = row(y);
+                core::sample::shifted_row<4>(src, b.x0 + 0.5 - r.dx, y + 0.5 - r.dy, moved.data(), b.width());
+                const float* s = moved.data();
+                float* l = luma.view().at(b.x0, y);
+                float* ch = chroma.view().at(b.x0, y);
+                for (int x = 0; x < b.width(); ++x)
+                {
+                    const yuv c = to_yuv(s + (static_cast<std::ptrdiff_t>(x) * 4));
+                    l[x * 2] = c.y;
+                    l[(x * 2) + 1] = s[(x * 4) + 3];
+                    ch[x * 3] = c.u;
+                    ch[(x * 3) + 1] = c.v;
+                    ch[(x * 3) + 2] = s[(x * 4) + 3];
+                }
+            }
         });
-
         // the tape carries little luma detail and far less color; the deck's sharpening rings around edges
         const double luma_soft = core::blur::amount_px(v.scalar(p::luma_softness), f);
         core::blur::gaussian(luma.view(), luma_soft, 0.0);
@@ -728,12 +732,16 @@ namespace functional_fx_suite::effects::vhs
         const double sharpen_width = core::blur::amount_px(v.scalar(p::sharpen_width), f);
         if (sharpen != 0.0 && sharpen_width > 0.0)
         {
-            const core::buffer wide = core::buffer::copy_of(luma.view());
-            core::blur::gaussian(wide.view(), sharpen_width, 0.0);
+            const core::buffer wide = core::buffer::uninitialized(b, 1);
+            core::blur::gaussian(luma.view(), wide.view(), sharpen_width, 0.0, core::blur::edge::transparent, 1);
             const auto k = static_cast<float>(sharpen);
-            core::parallel::for_pixels(b, [&](int x, int y) {
-                float* l = luma.view().at(x, y);
-                l[0] += k * (l[0] - wide.view().at(x, y)[0]);
+            core::rows::each(b, [&](int y) {
+                float* l = luma.view().at(b.x0, y);
+                const float* w = wide.view().at(b.x0, y);
+                for (int x = 0; x < b.width(); ++x)
+                {
+                    l[x * 2] += k * (l[x * 2] - w[x]);
+                }
             });
         }
         const double chroma_soft = core::blur::amount_px(v.scalar(p::chroma_softness), f);
@@ -764,77 +772,117 @@ namespace functional_fx_suite::effects::vhs
 
         const core::image& lv = luma.view();
         const core::image& cv = chroma.view();
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!b.contains(x, y))
+        const core::rect in = core::rows::clear_outside(dst, b);
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            const int n = in.width();
+            core::noise::row_noise cache;
+            const core::memory::scratch<float> work(static_cast<std::size_t>(std::max(n, 0)) * 8);
+            float* noise = work.data();
+            float* keep = noise + n;
+            float* py = keep + n;
+            float* pu = py + n;
+            float* pv = pu + n;
+            float* color = pv + n;
+            const double nx = f.to_nx(in.x0 + 0.5);
+            const double step = 1.0 / f.width;
+            for (int y = y_begin; y < y_end; ++y)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
-            }
-            const row_info& r = row(y);
-            const float* l = lv.at(x, y);
-            const float a = l[1];
-            const core::sample::pixel cs = core::sample::bilinear(cv, x + 0.5 - shift_x - r.chroma_dx,
-                                                                  y + 0.5 + shift_y, core::sample::wrap::none);
-            yuv c{a > EPSILON ? l[0] / a : 0.0f, cs[2] > EPSILON ? cs[0] / cs[2] : 0.0f,
-                  cs[2] > EPSILON ? cs[1] / cs[2] : 0.0f};
-
-            c.y = roll_off(c.y, g.knee);
-            c.y = static_cast<float>(lift + (1.0 - lift) * g.gain * c.y);
-            const float u = saturation * (c.u * r.phase_cos - c.v * r.phase_sin);
-            c.v = saturation * (c.u * r.phase_sin + c.v * r.phase_cos) + v_cast;
-            c.u = u + u_cast;
-
-            const double nx = f.to_nx(x + 0.5);
-            const auto line = static_cast<double>(r.line);
-            float chroma_keep = 1.0f;
-            if (luma_noise != 0.0f)
-            {
-                c.y += luma_noise * static_cast<float>(2.0 * core::noise::value_2d(luma_seed, nx / size, line) - 1.0);
-            }
-            if (chroma_noise != 0.0f)
-            {
-                const double cx = nx / (size * CHROMA_NOISE_STRETCH);
-                c.u += chroma_noise * static_cast<float>(2.0 * core::noise::value_2d(u_seed, cx, line * 0.5) - 1.0);
-                c.v += chroma_noise * static_cast<float>(2.0 * core::noise::value_2d(v_seed, cx, line * 0.5) - 1.0);
-            }
-            if (r.tracking > 0.0)
-            {
-                // snow: bright specks streaked along the line
-                const double s = core::noise::value_2d(snow_seed, nx / (size * 0.7), line);
-                c.y += static_cast<float>(r.tracking * 1.5 * std::max(0.0, s - 0.6));
-                chroma_keep *= static_cast<float>(1.0 - 0.7 * std::min(1.0, r.tracking));
-            }
-            if (r.head > 0.0)
-            {
-                c.y += static_cast<float>(head_noise * r.head *
-                                          (2.0 * core::noise::value_2d(head_seed, nx / (size * 0.5), line) - 1.0));
-                chroma_keep *= static_cast<float>(1.0 - 0.5 * r.head * std::min(1.0, head_noise));
-            }
-            if (r.crease > 0.0)
-            {
-                c.y += static_cast<float>(r.crease * 0.3 * core::noise::value_2d(snow_seed, nx / size, line + 0.5));
-                chroma_keep *= static_cast<float>(1.0 - 0.6 * r.crease);
-            }
-            if (!r.dropouts.empty())
-            {
-                // a white streak that fades along its tail
-                if (const double along = core::damage::dash_fraction(r.dropouts, nx * core::XY_PER_FRAME_UNIT);
-                    along >= 0.0)
+                const row_info& r = row(y);
+                const auto line = static_cast<double>(r.line);
+                // the noise at frame position nx * scale along the row
+                const auto noise_at = [&](std::uint32_t s, double scale, double at) {
+                    cache.fbm_2d(s, nx / scale, step / scale, at, 1, noise, n);
+                };
+                core::sample::shifted_row<3>(cv, in.x0 + 0.5 - shift_x - r.chroma_dx, y + 0.5 + shift_y, color, n);
+                const float* l = lv.at(in.x0, y);
+                const auto knee = static_cast<float>(g.knee);
+                const auto base = static_cast<float>(lift);
+                const auto gain = static_cast<float>((1.0 - lift) * g.gain);
+                for (int x = 0; x < n; ++x)
                 {
-                    const double k = 1.0 - along;
-                    c.y = core::color::lerp(c.y, 1.0f, static_cast<float>(0.9 * k));
-                    chroma_keep *= static_cast<float>(1.0 - k);
+                    const float a = l[(x * 2) + 1];
+                    const float ca = color[(x * 3) + 2];
+                    const float inv = a > EPSILON ? 1.0f / a : 0.0f;
+                    const float c_inv = ca > EPSILON ? 1.0f / ca : 0.0f;
+                    const float u = color[x * 3] * c_inv;
+                    const float w = color[(x * 3) + 1] * c_inv;
+                    const float level = l[x * 2] * inv;
+                    py[x] = base + (gain * (knee < 1.0f ? roll_off(level, knee) : level));
+                    pu[x] = (saturation * ((u * r.phase_cos) - (w * r.phase_sin))) + u_cast;
+                    pv[x] = (saturation * ((u * r.phase_sin) + (w * r.phase_cos))) + v_cast;
+                    keep[x] = 1.0f;
+                }
+                const auto add = [&](float* to, float k) {
+                    for (int x = 0; x < n; ++x)
+                    {
+                        to[x] += k * ((2.0f * noise[x]) - 1.0f);
+                    }
+                };
+                float kept = 1.0f;
+                if (luma_noise != 0.0f)
+                {
+                    noise_at(luma_seed, size, line);
+                    add(py, luma_noise);
+                }
+                if (chroma_noise != 0.0f)
+                {
+                    noise_at(u_seed, size * CHROMA_NOISE_STRETCH, line * 0.5);
+                    add(pu, chroma_noise);
+                    noise_at(v_seed, size * CHROMA_NOISE_STRETCH, line * 0.5);
+                    add(pv, chroma_noise);
+                }
+                if (r.tracking > 0.0)
+                {
+                    // snow: bright specks streaked along the line
+                    noise_at(snow_seed, size * 0.7, line);
+                    const auto k = static_cast<float>(r.tracking * 1.5);
+                    for (int x = 0; x < n; ++x)
+                    {
+                        py[x] += k * std::max(0.0f, noise[x] - 0.6f);
+                    }
+                    kept *= static_cast<float>(1.0 - 0.7 * std::min(1.0, r.tracking));
+                }
+                if (r.head > 0.0)
+                {
+                    noise_at(head_seed, size * 0.5, line);
+                    add(py, static_cast<float>(head_noise * r.head));
+                    kept *= static_cast<float>(1.0 - 0.5 * r.head * std::min(1.0, head_noise));
+                }
+                if (r.crease > 0.0)
+                {
+                    noise_at(snow_seed, size, line + 0.5);
+                    const auto k = static_cast<float>(r.crease * 0.3);
+                    for (int x = 0; x < n; ++x)
+                    {
+                        py[x] += k * noise[x];
+                    }
+                    kept *= static_cast<float>(1.0 - 0.6 * r.crease);
+                }
+                for (int x = 0; x < n && !r.dropouts.empty(); ++x)
+                {
+                    // a white streak that fades along its tail
+                    if (const double along =
+                            core::damage::dash_fraction(r.dropouts, (nx + (step * x)) * core::XY_PER_FRAME_UNIT);
+                        along >= 0.0)
+                    {
+                        const auto k = static_cast<float>(1.0 - along);
+                        py[x] = core::color::lerp(py[x], 1.0f, 0.9f * k);
+                        keep[x] = 1.0f - k;
+                    }
+                }
+                const auto scan = static_cast<float>(r.scan);
+                float* d = dst.at(in.x0, y);
+                for (int x = 0; x < n; ++x)
+                {
+                    const float k = keep[x] * kept * scan;
+                    const core::color::rgb c = to_rgb({py[x] * scan, pu[x] * k, pv[x] * k});
+                    const float a = l[(x * 2) + 1];
+                    d[x * 4] = c[0] * a;
+                    d[(x * 4) + 1] = c[1] * a;
+                    d[(x * 4) + 2] = c[2] * a;
+                    d[(x * 4) + 3] = a;
                 }
             }
-            const auto scan = static_cast<float>(r.scan);
-            c.y *= scan;
-            c.u *= chroma_keep * scan;
-            c.v *= chroma_keep * scan;
-
-            const core::color::rgb out = to_rgb(c);
-            std::ranges::transform(out, d, [a](float ch) { return ch * a; });
-            d[3] = a;
         });
 
         if (!on_tape)
