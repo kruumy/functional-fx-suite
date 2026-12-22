@@ -8,14 +8,14 @@
 
 namespace functional_fx_suite::core::fft
 {
-    static constexpr std::array<int, 3> RADICES{5, 3, 2};
+    static constexpr int LANES = 8;
 
     int good_size(int n)
     {
         for (int m = std::max(n, 1);; ++m)
         {
             int r = m;
-            for (const int p : RADICES)
+            for (const int p : {5, 3, 2})
             {
                 while (r % p == 0)
                 {
@@ -31,181 +31,442 @@ namespace functional_fx_suite::core::fft
 
     plan::plan(int n) : n_(n)
     {
-        int r = n;
-        for (const int p : RADICES)
+        int left = n;
+        for (const int p : {4, 2, 3, 5})
         {
-            while (r % p == 0)
+            while (left % p == 0)
             {
-                factors_.push_back(p);
-                r /= p;
+                const int m = left / p;
+                for (int k = 0; k < m; ++k)
+                {
+                    for (int j = 1; j < p; ++j)
+                    {
+                        const double a = -2.0 * std::numbers::pi * j * k / left;
+                        twiddles_.emplace_back(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+                    }
+                }
+                radices_.push_back(p);
+                left = m;
             }
         }
-        roots_.resize(static_cast<std::size_t>(n));
-        for (int k = 0; k < n; ++k)
+    }
+
+    FFX_INLINE static lanes add(const lanes& a, const lanes& b)
+    {
+        return {a.re + b.re, a.im + b.im};
+    }
+    FFX_INLINE static lanes sub(const lanes& a, const lanes& b)
+    {
+        return {a.re - b.re, a.im - b.im};
+    }
+    FFX_INLINE static lanes scaled(const lanes& a, float k)
+    {
+        return {a.re * k, a.im * k};
+    }
+    FFX_INLINE static lanes mul(const lanes& a, const lanes& b)
+    {
+        return {(a.re * b.re) - (a.im * b.im), (a.re * b.im) + (a.im * b.re)};
+    }
+    // times -i, or i in the inverse transform
+    template <bool INVERSE> FFX_INLINE static lanes turned(const lanes& a)
+    {
+        if constexpr (INVERSE)
         {
-            const double a = -2.0 * std::numbers::pi * k / n;
-            roots_[static_cast<std::size_t>(k)] = {static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a))};
+            return {simd::f8{} - a.im, a.re};
         }
+        else
+        {
+            return {a.im, simd::f8{} - a.re};
+        }
+    }
+
+    // the radix-P transform of x, in place
+    template <int P, bool INVERSE> FFX_INLINE static void butterfly(std::array<lanes, P>& x)
+    {
+        if constexpr (P == 2)
+        {
+            const lanes a = x[0];
+            x[0] = add(a, x[1]);
+            x[1] = sub(a, x[1]);
+        }
+        else if constexpr (P == 3)
+        {
+            constexpr float SIN = 0.866025404f; // of 120 degrees
+            const lanes sum = add(x[1], x[2]);
+            const lanes diff = scaled(turned<INVERSE>(sub(x[1], x[2])), SIN);
+            const lanes mid = add(x[0], scaled(sum, -0.5f));
+            x[0] = add(x[0], sum);
+            x[1] = add(mid, diff);
+            x[2] = sub(mid, diff);
+        }
+        else if constexpr (P == 4)
+        {
+            const lanes a = add(x[0], x[2]);
+            const lanes b = sub(x[0], x[2]);
+            const lanes c = add(x[1], x[3]);
+            const lanes d = turned<INVERSE>(sub(x[1], x[3]));
+            x[0] = add(a, c);
+            x[1] = add(b, d);
+            x[2] = sub(a, c);
+            x[3] = sub(b, d);
+        }
+        else
+        {
+            constexpr float COS_1 = 0.309016994f; // of 72 and 144 degrees
+            constexpr float COS_2 = -0.809016994f;
+            constexpr float SIN_1 = 0.951056516f;
+            constexpr float SIN_2 = 0.587785252f;
+            const lanes a = add(x[1], x[4]);
+            const lanes b = add(x[2], x[3]);
+            const lanes c = turned<INVERSE>(sub(x[1], x[4]));
+            const lanes d = turned<INVERSE>(sub(x[2], x[3]));
+            const lanes near = add(x[0], add(scaled(a, COS_1), scaled(b, COS_2)));
+            const lanes far = add(x[0], add(scaled(a, COS_2), scaled(b, COS_1)));
+            const lanes near_turn = add(scaled(c, SIN_1), scaled(d, SIN_2));
+            const lanes far_turn = sub(scaled(c, SIN_2), scaled(d, SIN_1));
+            x[0] = add(x[0], add(a, b));
+            x[1] = add(near, near_turn);
+            x[2] = add(far, far_turn);
+            x[3] = sub(far, far_turn);
+            x[4] = sub(near, near_turn);
+        }
+    }
+
+    // one Stockham pass: `s` interleaved transforms of P * m elements each become P * s of m elements
+    template <int P, bool INVERSE>
+    FFX_INLINE static void pass(const lanes* in, lanes* out, int m, int s, const complex* twiddles)
+    {
+        for (int k = 0; k < m; ++k)
+        {
+            std::array<lanes, P> w;
+            for (int j = 1; j < P; ++j)
+            {
+                const complex t = twiddles[(k * (P - 1)) + j - 1];
+                w[j] = {simd::splat8(t.real()), simd::splat8(INVERSE ? -t.imag() : t.imag())};
+            }
+            const lanes* from = in + (static_cast<std::ptrdiff_t>(k) * s);
+            lanes* to = out + (static_cast<std::ptrdiff_t>(k) * s * P);
+            const std::ptrdiff_t step = static_cast<std::ptrdiff_t>(m) * s;
+            for (int q = 0; q < s; ++q)
+            {
+                std::array<lanes, P> x;
+                for (int j = 0; j < P; ++j)
+                {
+                    x[j] = from[q + (j * step)];
+                }
+                butterfly<P, INVERSE>(x);
+                to[q] = x[0];
+                for (int j = 1; j < P; ++j)
+                {
+                    to[q + (j * s)] = mul(x[j], w[j]);
+                }
+            }
+        }
+    }
+
+    template <bool INVERSE> FFX_INLINE lanes* plan::run(lanes* data, lanes* work) const
+    {
+        const complex* t = twiddles_.data();
+        int s = 1;
+        for (const int p : radices_)
+        {
+            const int m = n_ / (s * p);
+            switch (p)
+            {
+            case 2:
+                pass<2, INVERSE>(data, work, m, s, t);
+                break;
+            case 3:
+                pass<3, INVERSE>(data, work, m, s, t);
+                break;
+            case 4:
+                pass<4, INVERSE>(data, work, m, s, t);
+                break;
+            default:
+                pass<5, INVERSE>(data, work, m, s, t);
+                break;
+            }
+            t += static_cast<std::ptrdiff_t>(m) * (p - 1);
+            s *= p;
+            std::swap(data, work);
+        }
+        return data;
     }
 
     void plan::run(std::span<const complex> in, std::span<complex> out, bool inverse) const
     {
-        step(in.data(), 1, out.data(), n_, 0, inverse);
+        const auto n = static_cast<std::size_t>(n_);
+        const memory::scratch<lanes> work(2 * n);
+        cpu::wide([&] {
+            lanes* data = work.data();
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                data[i] = {simd::splat8(in[i].real()), simd::splat8(in[i].imag())};
+            }
+            const lanes* r = inverse ? run<true>(data, data + n) : run<false>(data, data + n);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                out[i] = {r[i].re[0], r[i].im[0]};
+            }
+        });
     }
 
-    // decimation in time: transform the p interleaved sub-sequences, then combine them with radix-p butterflies
-    void plan::step(const complex* in, std::ptrdiff_t stride, complex* out, int n, std::size_t f, bool inverse) const
+    // the frequency in lane l of block b, or its opposite one
+    FFX_INLINE static int frequency(int b, int l, bool opposite, int n)
     {
-        if (n == 1)
+        const int k = (b * LANES) + l;
+        return opposite ? (n - k + n) % n : k % n;
+    }
+
+    // Grids after their row pass are kept as blocks of 8 rows by one frequency after the other, which the row transforms
+    // leave them in. The column transforms want 8 frequencies by one row after the other; these swap between the two.
+    FFX_INLINE static void gather(const lanes* grid, int w, int rows, int b, bool opposite, lanes* column)
+    {
+        for (int y = 0; y < rows; y += LANES)
         {
-            out[0] = in[0];
-            return;
+            const lanes* block = grid + (static_cast<std::ptrdiff_t>(y / LANES) * w);
+            std::array<simd::f8, LANES> re;
+            std::array<simd::f8, LANES> im;
+            for (int l = 0; l < LANES; ++l)
+            {
+                const lanes& v = block[frequency(b, l, opposite, w)];
+                re[l] = v.re;
+                im[l] = v.im;
+            }
+            simd::transpose8(re);
+            simd::transpose8(im);
+            for (int i = 0; i < std::min(LANES, rows - y); ++i)
+            {
+                column[y + i] = {re[i], im[i]};
+            }
         }
-        const int p = factors_[f];
-        const int m = n / p;
-        for (int q = 0; q < p; ++q)
+    }
+    FFX_INLINE static void scatter(const lanes* column, lanes* grid, int w, int y_begin, int y_end, int b, bool opposite)
+    {
+        for (int y = y_begin; y < y_end; y += LANES)
         {
-            step(in + (q * stride), stride * p, out + (static_cast<std::ptrdiff_t>(q) * m), m, f + 1, inverse);
+            lanes* block = grid + (static_cast<std::ptrdiff_t>(y / LANES) * w);
+            std::array<simd::f8, LANES> re{};
+            std::array<simd::f8, LANES> im{};
+            for (int i = 0; i < std::min(LANES, y_end - y); ++i)
+            {
+                re[i] = column[y + i].re;
+                im[i] = column[y + i].im;
+            }
+            simd::transpose8(re);
+            simd::transpose8(im);
+            for (int l = 0; l < LANES; ++l)
+            {
+                block[frequency(b, l, opposite, w)] = {re[l], im[l]};
+            }
         }
-        const int scale = n_ / n;
-        const auto root = [&](int k) {
-            const complex w = roots_[static_cast<std::size_t>(k)];
-            return inverse ? std::conj(w) : w;
+    }
+
+    static int blocks(int n)
+    {
+        return (n + LANES - 1) / LANES;
+    }
+
+    // Two channels ride in one complex grid: kernels are real, so they stay apart. Padding by the kernel's reach keeps
+    // the circular wrap out of the pixels we keep.
+    convolver::convolver(const image& img, int reach_x, int reach_y, edge mode)
+        : bounds_(img.bounds), channels_(img.channels), reach_x_(reach_x), reach_y_(reach_y),
+          rows_(good_size(std::max(img.bounds.width(), 0) + (2 * reach_x))),
+          cols_(good_size(std::max(img.bounds.height(), 0) + (2 * reach_y))), row_blocks_(blocks(cols_.size())),
+          col_blocks_(blocks((rows_.size() / 2) + 1)),
+          spectrum_(static_cast<std::size_t>((channels_ + 1) / 2) * col_blocks_ * 2 * cols_.size())
+    {
+        if (!bounds_.empty())
+        {
+            load(img, mode);
+        }
+    }
+
+    void convolver::load(const image& img, edge mode)
+    {
+        const int w = bounds_.width();
+        const int h = bounds_.height();
+        const int gw = rows_.size();
+        const int gh = cols_.size();
+        // the image position read at padded position i of a line of n pixels, or -1 for transparent
+        const auto source = [mode](int i, int n) {
+            switch (mode)
+            {
+            case edge::transparent:
+                return i >= 0 && i < n ? i : -1;
+            case edge::repeat:
+                return std::clamp(i, 0, n - 1);
+            case edge::reflect:
+                return sample::resolve(i, 0, n, sample::wrap::reflect) ? i : -1;
+            }
+            return -1;
         };
-        if (p == 2)
+        const memory::scratch<lanes> grid(static_cast<std::size_t>(row_blocks_) * gw);
+        for (int c = 0; c < channels_; c += 2)
         {
-            for (int k = 0; k < m; ++k)
-            {
-                const complex a = out[k];
-                const complex b = out[k + m] * root(k * scale);
-                out[k] = a + b;
-                out[k + m] = a - b;
-            }
-            return;
-        }
-        std::array<complex, 5> t{};
-        for (int k = 0; k < m; ++k)
-        {
-            for (int q = 0; q < p; ++q)
-            {
-                t[static_cast<std::size_t>(q)] = out[(q * m) + k] * root(q * k * scale);
-            }
-            for (int r = 0; r < p; ++r)
-            {
-                complex sum = t[0];
-                for (int q = 1; q < p; ++q)
+            const bool pair = c + 1 < channels_;
+            parallel::for_range(0, row_blocks_, [&](int begin, int end) {
+                const memory::scratch<lanes> work(static_cast<std::size_t>(gw) * 2);
+                lanes* line = work.data();
+                for (int block = begin; block < end; ++block)
                 {
-                    sum += t[static_cast<std::size_t>(q)] * root(((q * r) % p) * m * scale);
+                    std::array<const float*, LANES> row{};
+                    for (int l = 0; l < LANES; ++l)
+                    {
+                        const int y = (block * LANES) + l;
+                        const int from = y < h + (2 * reach_y_) ? source(y - reach_y_, h) : -1;
+                        row[l] = from < 0 ? nullptr : img.at(bounds_.x0, bounds_.y0 + from) + c;
+                    }
+                    for (int x = 0; x < gw; ++x)
+                    {
+                        const int from = x < w + (2 * reach_x_) ? source(x - reach_x_, w) : -1;
+                        std::array<float, LANES> re{};
+                        std::array<float, LANES> im{};
+                        if (from >= 0)
+                        {
+                            for (int l = 0; l < LANES; ++l)
+                            {
+                                const float* s = row[l];
+                                if (s != nullptr)
+                                {
+                                    s += static_cast<std::ptrdiff_t>(from) * channels_;
+                                    re[l] = s[0];
+                                    im[l] = pair ? s[1] : 0.0f;
+                                }
+                            }
+                        }
+                        line[x] = {simd::load8(re.data()), simd::load8(im.data())};
+                    }
+                    const lanes* r = rows_.run<false>(line, line + gw);
+                    std::copy_n(r, gw, grid.data() + (static_cast<std::ptrdiff_t>(block) * gw));
                 }
-                out[k + (r * m)] = sum;
-            }
+            });
+            parallel::for_range(0, col_blocks_, [&](int begin, int end) {
+                const memory::scratch<lanes> work(static_cast<std::size_t>(gh) * 2);
+                for (int b = begin; b < end; ++b)
+                {
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        gather(grid.data(), gw, gh, b, side == 1, work.data());
+                        const lanes* r = cols_.run<false>(work.data(), work.data() + gh);
+                        const std::size_t at = (((static_cast<std::size_t>(c / 2) * col_blocks_) + b) * 2) + side;
+                        std::copy_n(r, gh, spectrum_.data() + (at * gh));
+                    }
+                }
+            });
         }
     }
 
-    // 2D transform of a w x h row-major grid: every row, then every column
-    static void transform_2d(std::vector<complex>& grid, const plan& rows, const plan& cols, bool inverse)
+    void convolver::run(const image& kernel, const image& out, int y_begin, int y_end) const
     {
-        const int w = rows.size();
-        const int h = cols.size();
-        parallel::for_range(0, h, [&](int begin, int end) {
-            std::vector<complex> line(static_cast<std::size_t>(w));
-            for (int y = begin; y < end; ++y)
+        const int w = bounds_.width();
+        const int gw = rows_.size();
+        const int gh = cols_.size();
+        const int kw = kernel.bounds.width();
+        const int kh = kernel.bounds.height();
+        if (w <= 0 || y_begin >= y_end)
+        {
+            return;
+        }
+        // the kernel's rows, its middle pixel at 0; the inverse transform's scale rides along
+        const float norm = 1.0f / (static_cast<float>(gw) * static_cast<float>(gh));
+        const memory::scratch<lanes> kernel_rows(static_cast<std::size_t>(blocks(kh)) * gw);
+        parallel::for_range(0, blocks(kh), [&](int begin, int end) {
+            const memory::scratch<lanes> work(static_cast<std::size_t>(gw) * 2);
+            for (int block = begin; block < end; ++block)
             {
-                const std::span<complex> row(grid.data() + (static_cast<std::ptrdiff_t>(y) * w), line.size());
-                std::ranges::copy(row, line.begin());
-                rows.run(line, row, inverse);
+                std::fill_n(work.data(), gw, lanes{});
+                for (int l = 0; l < std::min(LANES, kh - (block * LANES)); ++l)
+                {
+                    const float* k = kernel.at(kernel.bounds.x0, kernel.bounds.y0 + (block * LANES) + l);
+                    for (int x = 0; x < kw; ++x)
+                    {
+                        work[static_cast<std::size_t>((x - (kw / 2) + gw) % gw)].re[l] = k[x] * norm;
+                    }
+                }
+                const lanes* r = rows_.run<false>(work.data(), work.data() + gw);
+                std::copy_n(r, gw, kernel_rows.data() + (static_cast<std::ptrdiff_t>(block) * gw));
             }
         });
-        parallel::for_range(0, w, [&](int begin, int end) {
-            std::vector<complex> line(static_cast<std::size_t>(h));
-            std::vector<complex> out(line.size());
-            for (int x = begin; x < end; ++x)
-            {
-                for (int y = 0; y < h; ++y)
+
+        // the padded rows to compute
+        const int first = y_begin - bounds_.y0 + reach_y_;
+        const int last = y_end - bounds_.y0 + reach_y_;
+        const int first_block = first / LANES;
+        const memory::scratch<lanes> grid(static_cast<std::size_t>(row_blocks_) * gw);
+        for (int c = 0; c < channels_; c += 2)
+        {
+            const bool pair = c + 1 < channels_;
+            parallel::for_range(0, col_blocks_, [&](int begin, int end) {
+                const auto n = static_cast<std::size_t>(gh);
+                const memory::scratch<lanes> work(n * 4);
+                lanes* column = work.data();
+                lanes* line = work.data() + (2 * n);
+                for (int b = begin; b < end; ++b)
                 {
-                    line[static_cast<std::size_t>(y)] = grid[(static_cast<std::size_t>(y) * w) + x];
+                    // its rows above the middle one wrap round to the end
+                    gather(kernel_rows.data(), gw, kh, b, false, line);
+                    std::copy_n(line + (kh / 2), kh - (kh / 2), column);
+                    std::fill(column + (kh - (kh / 2)), column + (n - (kh / 2)), lanes{});
+                    std::copy_n(line, kh / 2, column + (n - (kh / 2)));
+                    const lanes* k = cols_.run<false>(column, column + n);
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        const std::size_t at = (((static_cast<std::size_t>(c / 2) * col_blocks_) + b) * 2) + side;
+                        const lanes* s = spectrum_.data() + (at * n);
+                        if (side == 0)
+                        {
+                            for (int y = 0; y < gh; ++y)
+                            {
+                                line[y] = mul(s[y], k[y]);
+                            }
+                        }
+                        else
+                        {
+                            // a real kernel's spectrum at the opposite frequency is the conjugate
+                            for (int y = 0; y < gh; ++y)
+                            {
+                                const lanes& o = k[y == 0 ? 0 : gh - y];
+                                line[y] = mul(s[y], {o.re, simd::f8{} - o.im});
+                            }
+                        }
+                        const lanes* r = cols_.run<true>(line, line + n);
+                        scatter(r, grid.data(), gw, first_block * LANES, last, b, side == 1);
+                    }
                 }
-                cols.run(line, out, inverse);
-                for (int y = 0; y < h; ++y)
+            });
+            parallel::for_range(first_block, blocks(last), [&](int begin, int end) {
+                const memory::scratch<lanes> work(static_cast<std::size_t>(gw));
+                for (int block = begin; block < end; ++block)
                 {
-                    grid[(static_cast<std::size_t>(y) * w) + x] = out[static_cast<std::size_t>(y)];
+                    const lanes* r =
+                        rows_.run<true>(grid.data() + (static_cast<std::ptrdiff_t>(block) * gw), work.data()) + reach_x_;
+                    for (int l = 0; l < LANES; ++l)
+                    {
+                        const int y = (block * LANES) + l;
+                        if (y < first || y >= last)
+                        {
+                            continue;
+                        }
+                        float* d = out.at(bounds_.x0, bounds_.y0 + y - reach_y_) + c;
+                        for (int x = 0; x < w; ++x)
+                        {
+                            d[0] = r[x].re[l];
+                            if (pair)
+                            {
+                                d[1] = r[x].im[l];
+                            }
+                            d += channels_;
+                        }
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     void convolve(const image& img, const image& kernel, edge mode)
     {
-        const int w = img.bounds.width();
-        const int h = img.bounds.height();
-        const int rx = kernel.bounds.width() / 2;
-        const int ry = kernel.bounds.height() / 2;
-        if (w <= 0 || h <= 0)
-        {
-            return;
-        }
-        // padding by the kernel reach keeps the circular wrap out of the pixels we keep
-        const plan rows(good_size(w + (2 * rx)));
-        const plan cols(good_size(h + (2 * ry)));
-        const int gw = rows.size();
-        const int gh = cols.size();
-        const auto cell = [gw](int x, int y) { return (static_cast<std::size_t>(y) * gw) + x; };
-
-        std::vector<complex> spectrum(static_cast<std::size_t>(gw) * gh);
-        for (int y = 0; y < kernel.bounds.height(); ++y)
-        {
-            for (int x = 0; x < kernel.bounds.width(); ++x)
-            {
-                const int gx = (x - rx + gw) % gw;
-                const int gy = (y - ry + gh) % gh;
-                spectrum[cell(gx, gy)] = *kernel.at(kernel.bounds.x0 + x, kernel.bounds.y0 + y);
-            }
-        }
-        transform_2d(spectrum, rows, cols, false);
-
-        // what the convolution reads at padded position i of a line of n pixels; false is transparent
-        const auto source = [mode](int& i, int n) {
-            switch (mode)
-            {
-            case edge::transparent:
-                return i >= 0 && i < n;
-            case edge::repeat:
-                i = std::clamp(i, 0, n - 1);
-                return true;
-            case edge::reflect:
-                return sample::resolve(i, 0, n, sample::wrap::reflect);
-            }
-            return false;
-        };
-        const float norm = 1.0f / static_cast<float>(gw * gh);
-        std::vector<complex> grid(spectrum.size());
-        // two channels ride in one complex grid: the kernel is real, so they stay apart
-        for (int c = 0; c < img.channels; c += 2)
-        {
-            const bool pair = c + 1 < img.channels;
-            parallel::for_pixels(rect{0, 0, gw, gh}, [&](int x, int y) {
-                int sx = x - rx;
-                int sy = y - ry;
-                complex v{};
-                if (x < w + (2 * rx) && y < h + (2 * ry) && source(sx, w) && source(sy, h))
-                {
-                    const float* s = img.at(img.bounds.x0 + sx, img.bounds.y0 + sy);
-                    v = {s[c], pair ? s[c + 1] : 0.0f};
-                }
-                grid[cell(x, y)] = v;
-            });
-            transform_2d(grid, rows, cols, false);
-            std::ranges::transform(grid, spectrum, grid.begin(), std::multiplies{});
-            transform_2d(grid, rows, cols, true);
-            parallel::for_pixels(rect{0, 0, w, h}, [&](int x, int y) {
-                const complex v = grid[cell(x + rx, y + ry)] * norm;
-                float* d = img.at(img.bounds.x0 + x, img.bounds.y0 + y);
-                d[c] = v.real();
-                if (pair)
-                {
-                    d[c + 1] = v.imag();
-                }
-            });
-        }
+        const convolver c(img, kernel.bounds.width() / 2, kernel.bounds.height() / 2, mode);
+        c.run(kernel, img, img.bounds.y0, img.bounds.y1);
     }
 } // namespace functional_fx_suite::core::fft

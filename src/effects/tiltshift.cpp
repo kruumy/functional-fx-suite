@@ -76,9 +76,12 @@ namespace functional_fx_suite::effects::tiltshift
 
         const double width = core::blur::amount_px(v.scalar(p::blur_width), g);
         const core::zdepth::layers layers{.count = LAYERS, .depth_of_field = 0.0};
-        core::zdepth::composite(args, args.src, z.view(), layers, [&](const core::image& layer, double out_of_focus) {
-            core::blur::gaussian(layer, width * out_of_focus, width * out_of_focus, core::blur::edge::reflect);
-        });
+        core::zdepth::composite(args, args.src, z.view(), layers,
+                                [&](const core::image& in, const core::image& out, double out_of_focus, int y_begin,
+                                    int y_end) -> const core::image& {
+                                    return core::zdepth::blur_layer(in, out, width * out_of_focus,
+                                                                    width * out_of_focus, y_begin, y_end);
+                                });
     }
 
     const core::effect& get()

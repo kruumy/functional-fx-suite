@@ -1,8 +1,10 @@
 #pragma once
 
 #include "core/cpu.hpp"
+#include <array>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 
 // fixed-size vectors that compile to whatever the enclosing function targets: one register, two halves or, on compilers
 // without vector types, plain loops. Only for use inside inlined helpers; never pass the 8-wide ones across a call.
@@ -64,6 +66,10 @@ namespace functional_fx_suite::core::simd
         {
             return map(a, b, [](T x, T y) { return x * y; });
         }
+        friend vec operator/(const vec& a, const vec& b)
+        {
+            return map(a, b, [](T x, T y) { return x / y; });
+        }
         friend vec operator+(const vec& a, T k)
         {
             return a + all(k);
@@ -123,6 +129,45 @@ namespace functional_fx_suite::core::simd
         f4 r;
         std::memcpy(&r, reinterpret_cast<const char*>(&v) + sizeof(r), sizeof(r));
         return r;
+    }
+
+    // turns 8 rows of 8 into 8 columns
+    FFX_INLINE void transpose8(std::array<f8, 8>& r)
+    {
+#if FFX_VECTOR_TYPES
+        const f8 a0 = __builtin_shufflevector(r[0], r[1], 0, 8, 1, 9, 4, 12, 5, 13);
+        const f8 a1 = __builtin_shufflevector(r[0], r[1], 2, 10, 3, 11, 6, 14, 7, 15);
+        const f8 a2 = __builtin_shufflevector(r[2], r[3], 0, 8, 1, 9, 4, 12, 5, 13);
+        const f8 a3 = __builtin_shufflevector(r[2], r[3], 2, 10, 3, 11, 6, 14, 7, 15);
+        const f8 a4 = __builtin_shufflevector(r[4], r[5], 0, 8, 1, 9, 4, 12, 5, 13);
+        const f8 a5 = __builtin_shufflevector(r[4], r[5], 2, 10, 3, 11, 6, 14, 7, 15);
+        const f8 a6 = __builtin_shufflevector(r[6], r[7], 0, 8, 1, 9, 4, 12, 5, 13);
+        const f8 a7 = __builtin_shufflevector(r[6], r[7], 2, 10, 3, 11, 6, 14, 7, 15);
+        const f8 b0 = __builtin_shufflevector(a0, a2, 0, 1, 8, 9, 4, 5, 12, 13);
+        const f8 b1 = __builtin_shufflevector(a0, a2, 2, 3, 10, 11, 6, 7, 14, 15);
+        const f8 b2 = __builtin_shufflevector(a1, a3, 0, 1, 8, 9, 4, 5, 12, 13);
+        const f8 b3 = __builtin_shufflevector(a1, a3, 2, 3, 10, 11, 6, 7, 14, 15);
+        const f8 b4 = __builtin_shufflevector(a4, a6, 0, 1, 8, 9, 4, 5, 12, 13);
+        const f8 b5 = __builtin_shufflevector(a4, a6, 2, 3, 10, 11, 6, 7, 14, 15);
+        const f8 b6 = __builtin_shufflevector(a5, a7, 0, 1, 8, 9, 4, 5, 12, 13);
+        const f8 b7 = __builtin_shufflevector(a5, a7, 2, 3, 10, 11, 6, 7, 14, 15);
+        r[0] = __builtin_shufflevector(b0, b4, 0, 1, 2, 3, 8, 9, 10, 11);
+        r[1] = __builtin_shufflevector(b1, b5, 0, 1, 2, 3, 8, 9, 10, 11);
+        r[2] = __builtin_shufflevector(b2, b6, 0, 1, 2, 3, 8, 9, 10, 11);
+        r[3] = __builtin_shufflevector(b3, b7, 0, 1, 2, 3, 8, 9, 10, 11);
+        r[4] = __builtin_shufflevector(b0, b4, 4, 5, 6, 7, 12, 13, 14, 15);
+        r[5] = __builtin_shufflevector(b1, b5, 4, 5, 6, 7, 12, 13, 14, 15);
+        r[6] = __builtin_shufflevector(b2, b6, 4, 5, 6, 7, 12, 13, 14, 15);
+        r[7] = __builtin_shufflevector(b3, b7, 4, 5, 6, 7, 12, 13, 14, 15);
+#else
+        for (int i = 0; i < 8; ++i)
+        {
+            for (int j = 0; j < i; ++j)
+            {
+                std::swap(r[i][j], r[j][i]);
+            }
+        }
+#endif
     }
 
     // towards zero

@@ -23,6 +23,9 @@ namespace functional_fx_suite::core::bokeh
     // of unit circumradius with a vertex up at rotate 0 (radians, counter-clockwise), sides bent by pointiness
     [[nodiscard]] double edge(double a, int sides, double pointiness, double rotate);
 
+    // how many pixels a kernel of this lens extends from its middle one along an axis of this radius
+    [[nodiscard]] int reach(double radius, const lens& l);
+
     // 1-channel kernel summing to 1, odd size, centred on its middle pixel; a single pixel when the lens is that small
     [[nodiscard]] buffer kernel(const lens& l);
 } // namespace functional_fx_suite::core::bokeh

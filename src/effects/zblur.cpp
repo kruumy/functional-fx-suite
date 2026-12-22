@@ -65,10 +65,12 @@ namespace functional_fx_suite::effects::zblur
         const double width_x = core::blur::amount_px(width * v.scalar(p::blur_rel_x), args.geometry);
         const double width_y = core::blur::amount_px(width * v.scalar(p::blur_rel_y), args.geometry);
         const core::zdepth::layers layers = core::zdepth::read_layers<p>(v);
-        core::zdepth::composite(
-            args, fogged.view(), z.view(), layers, [&](const core::image& layer, double out_of_focus) {
-                core::blur::gaussian(layer, width_x * out_of_focus, width_y * out_of_focus, core::blur::edge::reflect);
-            });
+        core::zdepth::composite(args, fogged.view(), z.view(), layers,
+                                [&](const core::image& in, const core::image& out, double out_of_focus, int y_begin,
+                                    int y_end) -> const core::image& {
+                                    return core::zdepth::blur_layer(in, out, width_x * out_of_focus,
+                                                                    width_y * out_of_focus, y_begin, y_end);
+                                });
     }
 
     const core::effect& get()
