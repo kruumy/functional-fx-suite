@@ -1,10 +1,9 @@
 #include "core/retime.hpp"
+#include "core/finite.hpp"
 #include "core/rows.hpp"
 #include "core/simd.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <cstring>
 
 namespace functional_fx_suite::core::retime
 {
@@ -51,27 +50,21 @@ namespace functional_fx_suite::core::retime
     }
 
     // clamps a row of shifts, so rounding can't step outside the frames the host was asked for, and rounds them unless
-    // the span interpolates. NaN would index anywhere; reading the exponents as integers catches it (and infinities) in
-    // fast-math builds too, which assume neither exists.
+    // the span interpolates
     static void settle(const span& s, float* shifts, int n)
     {
         const auto lo = static_cast<float>(s.lo);
         const auto hi = static_cast<float>(s.hi);
         const bool interp = s.interp;
-        std::uint32_t fallback = 0;
-        std::memcpy(&fallback, &lo, sizeof(fallback));
+        const auto first = static_cast<float>(s.first());
+        const auto last = static_cast<float>(s.last());
         for (int i = 0; i < n; ++i)
         {
-            std::uint32_t bits = 0;
-            std::memcpy(&bits, shifts + i, sizeof(bits));
-            constexpr std::uint32_t EXPONENT = 0x7f800000U;
-            bits = (bits & EXPONENT) == EXPONENT ? fallback : bits;
-            float t = 0.0f;
-            std::memcpy(&t, &bits, sizeof(t));
-            t = std::clamp(t, lo, hi);
+            const float t = std::clamp(finite_or(shifts + i, lo), lo, hi);
             // half away from zero, as std::round
             const float whole = t < 0.0f ? -std::floor(0.5f - t) : std::floor(t + 0.5f);
-            shifts[i] = interp ? t : whole;
+            // a float can round past a half that the span's doubles stay short of
+            shifts[i] = std::clamp(interp ? t : whole, first, last);
         }
     }
 

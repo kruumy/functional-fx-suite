@@ -2,6 +2,7 @@
 
 #include "core/buffer.hpp"
 #include "core/fastmath.hpp"
+#include "core/finite.hpp"
 #include "core/frame.hpp"
 #include "core/memory.hpp"
 #include "core/mip.hpp"
@@ -285,6 +286,11 @@ namespace functional_fx_suite::core::warp
         constexpr int MAX_TAPS = 64;
         const vec2 d{p1[0] - p0[0], p1[1] - p0[1]};
         const double length = std::sqrt((d[0] * d[0]) + (d[1] * d[1]));
+        // paths may come from pixels, which may hold anything
+        if (!finite(length))
+        {
+            return simd::f4{};
+        }
         auto level = static_cast<float>(res_level);
         double texels = length / static_cast<double>(1 << res_level);
         if (texels > MAX_TAPS - 1)
@@ -292,7 +298,7 @@ namespace functional_fx_suite::core::warp
             level += fastmath::log2(static_cast<float>(texels / (MAX_TAPS - 1)));
             texels = MAX_TAPS - 1;
         }
-        const int taps = static_cast<int>(std::ceil(texels)) + 1;
+        const int taps = std::clamp(static_cast<int>(std::ceil(texels)) + 1, 1, MAX_TAPS);
         std::array<float, MAX_TAPS> w;
         if (taps == 1)
         {

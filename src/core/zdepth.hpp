@@ -49,10 +49,11 @@ namespace functional_fx_suite::core::zdepth
                (d < s.focal_depth ? s.rel_near : s.rel_far);
     }
 
-    // the largest focus_distance over depths 0..1
+    // the largest focus_distance over depths 0..1, either sign: rel_near and rel_far may be negative, and lenses use
+    // the size only
     [[nodiscard]] inline double widest_focus_distance(const layers& s)
     {
-        return std::max(focus_distance(s, 0.0), focus_distance(s, 1.0));
+        return std::max(std::abs(focus_distance(s, 0.0)), std::abs(focus_distance(s, 1.0)));
     }
 
     // defocuses rows [y_begin, y_end) of `in` by its distance outside the focus zone into `out` (same bounds) and

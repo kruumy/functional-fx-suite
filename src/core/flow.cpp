@@ -2,6 +2,7 @@
 #include "core/blur.hpp"
 #include "core/color.hpp"
 #include "core/edges.hpp"
+#include "core/finite.hpp"
 #include "core/memory.hpp"
 #include "core/parallel.hpp"
 #include "core/resize.hpp"
@@ -36,7 +37,7 @@ namespace functional_fx_suite::core::flow
         // reflects an index less than a whole image outside
         const auto inside = [](int i, int n) {
             i = i < 0 ? -1 - i : i;
-            return i >= n ? (2 * n) - 1 - i : i;
+            return std::clamp(i >= n ? (2 * n) - 1 - i : i, 0, n - 1);
         };
         for (int x = 0; x < w; ++x)
         {
@@ -66,7 +67,7 @@ namespace functional_fx_suite::core::flow
         const int h = level.bounds.height();
         const auto inside = [](int i, int n) {
             i = i < 0 ? -1 - i : i;
-            return i >= n ? (2 * n) - 1 - i : i;
+            return std::clamp(i >= n ? (2 * n) - 1 - i : i, 0, n - 1);
         };
         const auto shares = [](float t) {
             return std::array{0.5f * t * (((2.0f - t) * t) - 1.0f), 0.5f * ((t * t * ((3.0f * t) - 5.0f)) + 2.0f),
@@ -225,8 +226,12 @@ namespace functional_fx_suite::core::flow
                     const double u = f[x * 2] - (((c * mx) - (g * my)) * inv);
                     const double v = f[(x * 2) + 1] - (((a * my) - (g * mx)) * inv);
                     const double k = std::min(1.0, reach / std::max(std::sqrt((u * u) + (v * v)), 1e-9));
-                    f[x * 2] = static_cast<float>(u * k);
-                    f[(x * 2) + 1] = static_cast<float>(v * k);
+                    const auto fx = static_cast<float>(u * k);
+                    const auto fy = static_cast<float>(v * k);
+                    // pixels that aren't finite, or too bright to square, have no motion to measure
+                    const bool known = finite(fx) && finite(fy);
+                    f[x * 2] = known ? fx : 0.0f;
+                    f[(x * 2) + 1] = known ? fy : 0.0f;
                 }
             });
         }

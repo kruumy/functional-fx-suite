@@ -278,7 +278,6 @@ namespace functional_fx_suite::core::sample
             const simd::f8 sy = simd::splat8(static_cast<float>(dy));
             const simd::f8 bx = simd::splat8(static_cast<float>(fx));
             const simd::f8 by = simd::splat8(static_cast<float>(fy));
-            const auto stride = static_cast<int>(img.stride);
             alignas(32) static constexpr std::array<float, BATCH> COUNT{0, 1, 2, 3, 4, 5, 6, 7};
             const simd::f8 count = simd::load8(COUNT.data());
             for (int i = 0; i < n; i += BATCH)
@@ -288,16 +287,18 @@ namespace functional_fx_suite::core::sample
                 const simd::f8 py = by + (sy * at);
                 const simd::i8 ix = simd::to_int(px);
                 const simd::i8 iy = simd::to_int(py);
-                alignas(32) std::array<std::int32_t, BATCH> texel;
+                alignas(32) std::array<std::int32_t, BATCH> column;
+                alignas(32) std::array<std::int32_t, BATCH> row;
                 alignas(32) std::array<float, BATCH> tx;
                 alignas(32) std::array<float, BATCH> ty;
-                simd::store8(texel.data(), (iy * stride) + (ix * 4));
+                simd::store8(column.data(), ix * 4);
+                simd::store8(row.data(), iy);
                 simd::store8(tx.data(), px - simd::to_float(ix));
                 simd::store8(ty.data(), py - simd::to_float(iy));
                 const int end = std::min(BATCH, n - i);
                 for (int k = 0; k < end; ++k)
                 {
-                    const simd::f8 r = mix_rows(img.data + texel[k], img.stride, ty[k]);
+                    const simd::f8 r = mix_rows(img.data + (row[k] * img.stride) + column[k], img.stride, ty[k]);
                     const float wr = w[i + k] * tx[k];
                     left += r * (w[i + k] - wr);
                     right += r * wr;

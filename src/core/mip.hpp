@@ -2,6 +2,7 @@
 
 #include "core/buffer.hpp"
 #include "core/fastmath.hpp"
+#include "core/finite.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <array>
@@ -60,8 +61,10 @@ namespace functional_fx_suite::core
                 {
                     for (int i = 0; i < count; ++i)
                     {
-                        const float l = std::min(fastmath::log2(std::max(size[begin + i], 1.0f)), top);
-                        level[i] = static_cast<int>(l);
+                        // sizes may come from pixels, which may hold anything
+                        const float px = std::max(finite_or(size + begin + i, 1.0f), 1.0f);
+                        const float l = std::min(fastmath::log2(px), top);
+                        level[i] = std::clamp(static_cast<int>(l), 0, levels() - 1);
                         t[i] = l - static_cast<float>(level[i]);
                     }
                 }

@@ -11,7 +11,7 @@
 namespace functional_fx_suite::core::memory
 {
     static constexpr std::size_t LINE = 64;
-    // blocks from here on are worth keeping, and are aligned so the system can back them with huge pages
+    // blocks from here on are worth keeping
     static constexpr std::size_t LARGE = std::size_t{1} << 21;
     static constexpr std::size_t MAX_KEPT_BYTES = std::size_t{1} << 31;
 
@@ -31,12 +31,39 @@ namespace functional_fx_suite::core::memory
 
     static std::align_val_t alignment(std::size_t bytes)
     {
+#ifdef __linux__
+        // lets the system back them with huge pages
         return std::align_val_t{bytes >= LARGE ? LARGE : LINE};
+#else
+        static_cast<void>(bytes);
+        return std::align_val_t{LINE};
+#endif
     }
 
     static void free_block(const block& b) noexcept
     {
         ::operator delete(b.data, alignment(b.bytes));
+    }
+
+    // returns every kept block to the system
+    static bool drop_kept()
+    {
+        cache& c = shared_cache();
+        std::vector<block> drop;
+        {
+            const std::lock_guard lock(c.lock);
+            drop.swap(c.kept);
+            c.kept_bytes = 0;
+        }
+        std::ranges::for_each(drop, free_block);
+        return !drop.empty();
+    }
+
+    static void* allocate(std::size_t bytes)
+    {
+        void* p = ::operator new(bytes, alignment(bytes), std::nothrow);
+        // the kept blocks may be what is missing
+        return p != nullptr || !drop_kept() ? p : ::operator new(bytes, alignment(bytes), std::nothrow);
     }
 
     reuse::reuse()
@@ -64,12 +91,9 @@ namespace functional_fx_suite::core::memory
     block acquire(std::size_t bytes)
     {
         bytes = std::max(bytes, LINE);
-        if (bytes < LARGE)
+        if (bytes >= LARGE)
         {
-            return {::operator new(bytes, alignment(bytes)), bytes};
-        }
-        bytes = (bytes + LARGE - 1) / LARGE * LARGE;
-        {
+            bytes = (bytes + LARGE - 1) / LARGE * LARGE;
             cache& c = shared_cache();
             const std::lock_guard lock(c.lock);
             // the most recently freed one that fits without wasting much; its pages are the likeliest to be cached
@@ -84,10 +108,17 @@ namespace functional_fx_suite::core::memory
                 return b;
             }
         }
-        const block b{::operator new(bytes, alignment(bytes)), bytes};
+        const block b{allocate(bytes), bytes};
+        if (b.data == nullptr)
+        {
+            throw std::bad_alloc();
+        }
 #ifdef __linux__
-        // best effort: 2 MB pages instead of 512 faults each
-        static_cast<void>(madvise(b.data, b.bytes, MADV_HUGEPAGE));
+        if (bytes >= LARGE)
+        {
+            // best effort: 2 MB pages instead of 512 faults each
+            static_cast<void>(madvise(b.data, b.bytes, MADV_HUGEPAGE));
+        }
 #endif
         return b;
     }
