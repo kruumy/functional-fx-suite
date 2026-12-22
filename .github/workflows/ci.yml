@@ -66,13 +66,23 @@ jobs:
 
       # the After Effects SDK can't be redistributed, so CI builds the OFX plugins and tests only
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DFFX_BUILD_AE=OFF
+        run: cmake --preset ${{ matrix.preset }} -DFFX_BUILD_AE=OFF ${{ runner.os == 'Windows' && '-DCMAKE_EXE_LINKER_FLAGS=/MAP' || '' }}
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+
+      - name: Upload the failing tests
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: failed-${{ matrix.ofx_arch }}
+          path: |
+            build/*.exe
+            build/*.map
+          retention-days: 1
 
       - name: Upload OFX bundles
         uses: actions/upload-artifact@v6
