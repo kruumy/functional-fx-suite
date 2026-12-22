@@ -22,12 +22,13 @@ namespace functional_fx_suite::core::rows
         });
     }
 
-    // makes img transparent outside `area` and returns the part inside
+    // makes img transparent outside `area` and returns the part inside, of zero size when there is none
     inline rect clear_outside(const image& img, const rect& area)
     {
         const rect& b = img.bounds;
-        const rect in = b.intersected(area);
-        if (in.x0 == b.x0 && in.y0 == b.y0 && in.x1 == b.x1 && in.y1 == b.y1)
+        const rect both = b.intersected(area);
+        const rect in = both.empty() ? rect{b.x0, b.y0, b.x0, b.y0} : both;
+        if (in == b)
         {
             return in;
         }

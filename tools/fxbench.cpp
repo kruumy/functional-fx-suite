@@ -271,7 +271,6 @@ namespace functional_fx_suite::tools::fxbench
     static int run(int argc, char** argv)
     {
         const options o = parse(argc, argv);
-        const core::memory::reuse reuse;
         const core::rect full{0, 0, o.width, o.height};
         const core::rect moved{-37, -23, o.width - 37, o.height - 23};
         const core::buffer src = card(full, 0);
@@ -326,8 +325,11 @@ namespace functional_fx_suite::tools::fxbench
                 for (int r = 0; r < o.repeat; ++r)
                 {
                     read_ms = 0;
+                    // as the hosts render: blocks are kept for the length of a frame
+                    dst = core::buffer();
                     const auto t0 = std::chrono::steady_clock::now();
-                    dst = core::buffer(out_rect, 4);
+                    const core::memory::reuse keep;
+                    dst = core::buffer::uninitialized(out_rect, 4);
                     args.dst = dst.view();
                     fx->render(args);
                     best = std::min(

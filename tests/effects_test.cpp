@@ -55,6 +55,11 @@ namespace functional_fx_suite::tests::effects_test
         return b;
     }
 
+    static std::span<const float> floats(const core::image& img)
+    {
+        return {img.data, static_cast<std::size_t>(img.bounds.width()) * img.bounds.height() * img.channels};
+    }
+
     struct run_result
     {
         core::buffer out;
@@ -925,6 +930,21 @@ namespace functional_fx_suite::tests::effects_test
             args.geometry = centered_frame(64, 48);
             args.time = 0.5;
             fx->render(args);
+            // hosts hand over destinations full of old pixels, which mustn't show through
+            core::buffer dirty = solid(out.view().bounds, 1e4f);
+            args.dst = dirty.view();
+            fx->render(args);
+            check(std::ranges::equal(floats(out.view()), floats(dirty.view())),
+                  std::format("{} writes every pixel of its output", fx->name));
+            // nothing of the source in view
+            const core::buffer beside(core::rect{100, 60, 120, 70}, 4);
+            args.dst = beside.view();
+            fx->render(args);
+            const core::image none{src.view().data, core::rect{}, src.view().stride, 4};
+            args.src = none;
+            args.dst = dirty.view();
+            fx->render(args);
+            args.src = src.view();
             if (blurs_rays)
             {
                 const float* far = out.view().at(30, -3990);
