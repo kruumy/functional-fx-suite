@@ -36,7 +36,7 @@ jobs:
       matrix:
         include:
           # each job runs the matching release preset from CMakePresets.json, so CI and local builds stay in sync;
-          # the in-process AE/OFX host tests are Windows-only, the other jobs run effects_test
+          # each runs effects_test and the in-process OFX host test
           - name: Windows (clang-cl)
             os: windows-2022
             preset: windows-release

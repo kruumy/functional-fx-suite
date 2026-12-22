@@ -6,11 +6,12 @@
 #include "ofxProperty.h"
 #include "test_support.hpp"
 
-#define NOMINMAX
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdarg>
+#include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <iostream>
 #include <map>
@@ -20,12 +21,68 @@
 #include <string>
 #include <variant>
 #include <vector>
+
+#if defined(_WIN32)
+#define NOMINMAX
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 // minimal in-process OFX host: just enough of the property, image effect and parameter suites
 // to drive a plugin through describe, instance creation and one render
 namespace functional_fx_suite::tests::ofx_host_test
 {
+    // a loaded plugin
+    class library
+    {
+      public:
+#if defined(_WIN32)
+        explicit library(const std::string& path) : h_(LoadLibraryA(path.c_str()))
+        {
+        }
+        ~library()
+        {
+            if (h_ != nullptr)
+            {
+                FreeLibrary(h_);
+            }
+        }
+        template <class Fn> [[nodiscard]] Fn get(const char* name) const
+        {
+            return reinterpret_cast<Fn>(GetProcAddress(h_, name));
+        }
+#else
+        explicit library(const std::string& path) : h_(dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL))
+        {
+        }
+        ~library()
+        {
+            if (h_ != nullptr)
+            {
+                dlclose(h_);
+            }
+        }
+        template <class Fn> [[nodiscard]] Fn get(const char* name) const
+        {
+            return reinterpret_cast<Fn>(dlsym(h_, name));
+        }
+#endif
+        library(const library&) = delete;
+        library& operator=(const library&) = delete;
+        [[nodiscard]] bool loaded() const
+        {
+            return h_ != nullptr;
+        }
+
+      private:
+#if defined(_WIN32)
+        HMODULE h_;
+#else
+        void* h_;
+#endif
+    };
+
     using value = std::variant<int, double, std::string, void*>;
 
     struct prop_set
@@ -52,6 +109,9 @@ namespace functional_fx_suite::tests::ofx_host_test
         std::vector<std::unique_ptr<prop_set>> images;
         core::buffer source;
         core::buffer output;
+        // when set, the source and output are handed out as these instead: straight 8-bit RGBA, rows bottom up
+        std::vector<std::uint8_t> source_bytes;
+        std::vector<std::uint8_t> output_bytes;
         double frame = 0;                   // render time
         std::map<int, core::buffer> others; // the source at other frames, by offset from `frame`
     };
@@ -193,6 +253,23 @@ namespace functional_fx_suite::tests::ofx_host_test
         }
         const auto offset = static_cast<int>(std::lround(time - current->frame));
         const core::rect& b = current->source.view().bounds;
+        if (offset == 0 && !current->output_bytes.empty())
+        {
+            auto& p = current->images.emplace_back(std::make_unique<prop_set>());
+            const auto h = handle(*p);
+            std::vector<std::uint8_t>& bytes = is_output ? current->output_bytes : current->source_bytes;
+            set_value(h, kOfxImagePropData, 0, static_cast<void*>(bytes.data()));
+            set_value(h, kOfxImagePropBounds, 0, 0);
+            set_value(h, kOfxImagePropBounds, 1, 0);
+            set_value(h, kOfxImagePropBounds, 2, b.width());
+            set_value(h, kOfxImagePropBounds, 3, b.height());
+            set_value(h, kOfxImagePropRowBytes, 0, b.width() * 4);
+            set_value(h, kOfxImageEffectPropPixelDepth, 0, std::string(kOfxBitDepthByte));
+            set_value(h, kOfxImageEffectPropComponents, 0, std::string(kOfxImageComponentRGBA));
+            set_value(h, kOfxImageEffectPropPreMultiplication, 0, std::string(kOfxImageUnPreMultiplied));
+            *out = h;
+            return kOfxStatOK;
+        }
         if (is_source && offset != 0 && !current->others.contains(offset))
         {
             current->others.emplace(offset, spot_card(b.width(), b.height(), offset));
@@ -362,16 +439,16 @@ namespace functional_fx_suite::tests::ofx_host_test
 
     static void run_plugin(const std::string& path)
     {
-        HMODULE lib = LoadLibraryA(path.c_str());
-        check(lib != nullptr, std::format("load {}", path));
-        if (lib == nullptr)
+        const library lib(path);
+        check(lib.loaded(), std::format("load {}", path));
+        if (!lib.loaded())
         {
             return;
         }
         using get_count_fn = int (*)();
         using get_plugin_fn = OfxPlugin* (*)(int);
-        auto get_count = reinterpret_cast<get_count_fn>(GetProcAddress(lib, "OfxGetNumberOfPlugins"));
-        auto get_plugin = reinterpret_cast<get_plugin_fn>(GetProcAddress(lib, "OfxGetPlugin"));
+        auto get_count = lib.get<get_count_fn>("OfxGetNumberOfPlugins");
+        auto get_plugin = lib.get<get_plugin_fn>("OfxGetPlugin");
         check(get_count != nullptr && get_plugin != nullptr && get_count() == 1, "exports");
         OfxPlugin* plugin = get_plugin(0);
 
@@ -413,6 +490,9 @@ namespace functional_fx_suite::tests::ofx_host_test
         e.source = spot_card(W, H, 0);
         e.frame = FRAME;
         e.output.reset(core::rect{0, 0, W, H}, 4);
+        // a host's output image holds anything, often its last frame
+        constexpr float LEFTOVER = 1e4f;
+        std::ranges::fill_n(e.output.view().data, static_cast<std::ptrdiff_t>(W) * H * 4, LEFTOVER);
         set_value(handle(e.clips[kOfxImageEffectOutputClipName]->props), kOfxImageEffectPropFrameRate, 0, FPS);
         for (auto& [name, c] : e.clips)
         {
@@ -506,6 +586,66 @@ namespace functional_fx_suite::tests::ofx_host_test
         std::cout << std::format("{}: {} params, max diff vs core {:.2e}, max change vs source {:.3f}\n", label,
                                  e.params.size(), max_diff, changed);
 
+        // the same render from and to straight bytes, which are converted instead of worked on in place
+        e.others.clear();
+        e.source_bytes.resize(static_cast<std::size_t>(W) * H * 4);
+        e.output_bytes.assign(e.source_bytes.size(), 99);
+        const auto byte_at = [&](std::vector<std::uint8_t>& bytes, int x, int y) {
+            return bytes.data() + (((static_cast<std::ptrdiff_t>(H - 1 - y) * W) + x) * 4);
+        };
+        constexpr float WHITE = 255.0f;
+        const auto to_byte = [](float v) {
+            return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * WHITE));
+        };
+        const auto to_bytes = [&](const float* c, std::uint8_t* out) {
+            const float a = std::clamp(c[3], 0.0f, 1.0f);
+            for (int i = 0; i < 3; ++i)
+            {
+                out[i] = a > 0.0f ? to_byte(c[i] / a) : 0;
+            }
+            out[3] = to_byte(a);
+        };
+        core::buffer coarse(core::rect{0, 0, W, H}, 4);
+        for (int y = 0; y < H; ++y)
+        {
+            for (int x = 0; x < W; ++x)
+            {
+                std::uint8_t* s = byte_at(e.source_bytes, x, y);
+                to_bytes(e.source.view().at(x, y), s);
+                float* c = coarse.view().at(x, y);
+                const float a = static_cast<float>(s[3]) / WHITE;
+                for (int i = 0; i < 3; ++i)
+                {
+                    c[i] = static_cast<float>(s[i]) / WHITE * a;
+                }
+                c[3] = a;
+            }
+        }
+        check(plugin->mainEntry(kOfxImageEffectActionRender, h, ah, nullptr) == kOfxStatOK,
+              std::format("{}: render of bytes", label));
+        calls.clear();
+        ra.src = coarse.view();
+        reference->render(ra);
+        int off = 0;
+        for (int y = 0; y < H; ++y)
+        {
+            for (int x = 0; x < W; ++x)
+            {
+                std::array<std::uint8_t, 4> want{};
+                to_bytes(expected.view().at(x, y), want.data());
+                const std::uint8_t* got = byte_at(e.output_bytes, x, y);
+                for (std::size_t i = 0; i < want.size(); ++i)
+                {
+                    off += std::abs(int{got[i]} - int{want[i]}) > 1 ? 1 : 0;
+                }
+            }
+        }
+        // the last bits of the source can differ here, which moves the odd hard edge: 1% of the values
+        constexpr int FEW = W * H * 4 / 100;
+        check(off <= FEW, std::format("{}: OFX render of bytes matches core ({} values off)", label, off));
+        e.source_bytes.clear();
+        e.output_bytes.clear();
+
         // an effect growing the layer reports a canonical region of definition grown by its pixels, wider by the pixel
         // aspect; others leave it to the host
         prop_set rod;
@@ -546,6 +686,8 @@ namespace functional_fx_suite::tests::ofx_host_test
                       kOfxStatReplyDefault,
                   std::format("{}: region of definition without a source is the host's", label));
         }
+        check(plugin->mainEntry(kOfxActionUnload, nullptr, nullptr, nullptr) == kOfxStatOK,
+              std::format("{}: unload", label));
         current = nullptr;
     }
 } // namespace functional_fx_suite::tests::ofx_host_test

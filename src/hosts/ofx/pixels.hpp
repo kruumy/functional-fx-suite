@@ -33,6 +33,10 @@ namespace functional_fx_suite::hosts::ofx::pixels
         return core::rect{x1, -y2, x2, -y1};
     }
 
+    // the image itself in core coordinates when its pixels are what the core works on, premultiplied float RGBA; null
+    // otherwise
+    [[nodiscard]] core::image view(const host_image& img);
+
     // premultiplied float RGBA copy of the image in core coordinates
     [[nodiscard]] core::buffer read(const host_image& img);
 

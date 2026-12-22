@@ -3,6 +3,7 @@
 #include "AE_EffectCBSuites.h"
 #include "AE_EffectSuites.h"
 #include "AE_GeneralPlug.h"
+#include "core/memory.hpp"
 #include "core/param_values.hpp"
 #include "entry.h"
 #include "hosts/ae/pixels.hpp"
@@ -507,6 +508,7 @@ namespace functional_fx_suite::hosts::ae::plugin
     static PF_Err smart_render(PF_InData* in, PF_SmartRenderExtra* extra)
     {
         const core::effect& fx = plugin_effect::get();
+        const core::memory::reuse keep;
         const layout l(fx);
         PF_EffectWorld* input = nullptr;
         PF_EffectWorld* output = nullptr;
@@ -540,7 +542,7 @@ namespace functional_fx_suite::hosts::ae::plugin
         const core::buffer src = pixels::read(*input, format, world_bounds(*input));
         const core::buffer mask = read_layer(l.mask, checkout::mask);
         const core::buffer background = read_layer(l.background, checkout::background);
-        core::buffer dst(world_bounds(*output), 4);
+        const core::buffer dst = core::buffer::uninitialized(world_bounds(*output), 4);
 
         core::render_args args;
         set_time(args, in);

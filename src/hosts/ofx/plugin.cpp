@@ -1,3 +1,5 @@
+#include "core/memory.hpp"
+#include "core/parallel.hpp"
 #include "core/param_values.hpp"
 #include "hosts/ofx/pixels.hpp"
 #include "hosts/plugin_effect.hpp"
@@ -9,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -142,6 +145,48 @@ namespace functional_fx_suite::hosts::ofx::plugin
 
       private:
         OfxPropertySetHandle h_ = nullptr;
+    };
+
+    // a clip's image at some time as the core reads it: in place where the host's pixels allow, else a copy
+    class input
+    {
+      public:
+        input() = default;
+        input(OfxImageClipHandle clip, OfxTime time) : host_(std::make_unique<clip_image>(clip, time))
+        {
+            valid_ = host_->valid();
+            if (!valid_)
+            {
+                return;
+            }
+            const pixels::host_image img = host_->describe();
+            view_ = pixels::view(img);
+            if (view_.data == nullptr)
+            {
+                copy_ = pixels::read(img);
+                view_ = copy_.view();
+                host_.reset();
+            }
+        }
+
+        [[nodiscard]] bool valid() const
+        {
+            return valid_;
+        }
+        [[nodiscard]] const core::image& view() const
+        {
+            return view_;
+        }
+        [[nodiscard]] const core::image* view_if_set() const
+        {
+            return view_.data != nullptr ? &view_ : nullptr;
+        }
+
+      private:
+        std::unique_ptr<clip_image> host_; // keeps pixels read in place
+        core::buffer copy_;
+        core::image view_;
+        bool valid_ = false;
     };
 
     static OfxImageClipHandle clip_handle(OfxImageEffectHandle effect, const char* name)
@@ -571,9 +616,10 @@ namespace functional_fx_suite::hosts::ofx::plugin
 
         OfxImageClipHandle source = clip_handle(effect, SOURCE_CLIP);
         OfxImageClipHandle output = clip_handle(effect, OUTPUT_CLIP);
-        const clip_image src_image(source, time);
+        const core::memory::reuse keep;
+        const input src(source, time);
         const clip_image dst_image(output, time);
-        if (!src_image.valid() || !dst_image.valid())
+        if (!src.valid() || !dst_image.valid())
         {
             return kOfxStatFailed;
         }
@@ -583,23 +629,27 @@ namespace functional_fx_suite::hosts::ofx::plugin
         const double par = g.par;
 
         const core::param_values values = read_params(effect, time, f, scale_x, scale_y, par);
-        const core::buffer src = pixels::read(src_image.describe());
         const auto optional_input = [&](const char* name, std::string_view label) {
-            core::buffer b;
             OfxImageClipHandle clip = label.empty() ? nullptr : clip_handle(effect, name);
-            if (connected(clip))
-            {
-                const clip_image img(clip, time);
-                if (img.valid())
-                {
-                    b = pixels::read(img.describe());
-                }
-            }
-            return b;
+            return connected(clip) ? input(clip, time) : input();
         };
-        const core::buffer mask = optional_input(MASK_CLIP, fx.mask_input);
-        const core::buffer background = optional_input(BACKGROUND_CLIP, fx.background_input);
-        core::buffer dst(window, 4);
+        const input mask = optional_input(MASK_CLIP, fx.mask_input);
+        const input background = optional_input(BACKGROUND_CLIP, fx.background_input);
+        const pixels::host_image target = dst_image.describe();
+        // rendered into the host's image where its pixels allow
+        core::buffer rendered;
+        core::image dst = pixels::view(target);
+        const bool in_place = dst.data != nullptr && window.intersected(dst.bounds) == window;
+        if (in_place)
+        {
+            dst.data = dst.at(window.x0, window.y0);
+            dst.bounds = window;
+        }
+        else
+        {
+            rendered = core::buffer::uninitialized(window, 4);
+            dst = rendered.view();
+        }
 
         core::render_args args;
         set_time(args, effect, time);
@@ -617,7 +667,7 @@ namespace functional_fx_suite::hosts::ofx::plugin
             return b;
         };
         args.src = src.view();
-        args.dst = dst.view();
+        args.dst = dst;
         args.mask = mask.view_if_set();
         args.background = background.view_if_set();
         args.params = &values;
@@ -626,7 +676,10 @@ namespace functional_fx_suite::hosts::ofx::plugin
             return read_params(effect, seconds / args.frame_duration, f, scale_x, scale_y, par);
         };
         fx.render(args);
-        pixels::write(dst.view(), dst_image.describe(), window);
+        if (!in_place)
+        {
+            pixels::write(dst, target, window);
+        }
         return kOfxStatOK;
     }
 
@@ -640,6 +693,11 @@ namespace functional_fx_suite::hosts::ofx::plugin
             if (a == kOfxActionLoad)
             {
                 return load();
+            }
+            if (a == kOfxActionUnload)
+            {
+                core::parallel::shutdown();
+                return kOfxStatOK;
             }
             if (a == kOfxActionDescribe)
             {
