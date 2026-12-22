@@ -49,7 +49,7 @@ namespace functional_fx_suite::tests::ofx_host_test
         }
         template <class Fn> [[nodiscard]] Fn get(const char* name) const
         {
-            return reinterpret_cast<Fn>(GetProcAddress(h_, name));
+            return reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(h_, name)));
         }
 #else
         explicit library(const std::string& path) : h_(dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL))

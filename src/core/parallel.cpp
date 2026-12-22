@@ -82,7 +82,7 @@ namespace functional_fx_suite::core::parallel
         }
         void work()
         {
-            const flush_denormals guard;
+            [[maybe_unused]] const flush_denormals guard;
             for (int i = next.fetch_add(1, std::memory_order_relaxed); i < count;
                  i = next.fetch_add(1, std::memory_order_relaxed))
             {
@@ -126,7 +126,7 @@ namespace functional_fx_suite::core::parallel
             const int i = own.next.fetch_add(1, std::memory_order_relaxed);
             if (i < own.count)
             {
-                const flush_denormals guard;
+                [[maybe_unused]] const flush_denormals guard;
                 own.work_one(i);
             }
         });

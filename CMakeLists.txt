@@ -146,14 +146,17 @@ if(FFX_BUILD_TESTS)
     target_link_libraries(fxbench PRIVATE ${PROJECT_NAME})
     add_test(NAME core_test COMMAND core_test)
     add_test(NAME effects_test COMMAND effects_test)
-    if(APPLE)
-        # std::format of floats needs to_chars, which Apple's libc++ only ships from macOS 13.3;
-        # these never ship, so raise their minimum and leave the plugins at CMAKE_OSX_DEPLOYMENT_TARGET
-        foreach(target fxrender fxbench core_test effects_test)
-            target_compile_options(${target} PRIVATE -mmacosx-version-min=13.3)
-            target_link_options(${target} PRIVATE -mmacosx-version-min=13.3)
-        endforeach()
-    endif()
+    # std::format of floats needs to_chars, which Apple's libc++ only ships from macOS 13.3;
+    # these never ship, so raise their minimum and leave the plugins at CMAKE_OSX_DEPLOYMENT_TARGET
+    function(ffx_raise_macos_minimum)
+        if(APPLE)
+            foreach(target ${ARGN})
+                target_compile_options(${target} PRIVATE -mmacosx-version-min=13.3)
+                target_link_options(${target} PRIVATE -mmacosx-version-min=13.3)
+            endforeach()
+        endif()
+    endfunction()
+    ffx_raise_macos_minimum(fxrender fxbench core_test effects_test)
 endif()
 
 # ffx_add_host_test(<host> <system include dirs...>) runs tests/<host>_host_test.cpp on every f_<effect>_<host> plugin
@@ -162,6 +165,7 @@ function(ffx_add_host_test host)
     add_executable(${target} tests/${target}.cpp)
     target_include_directories(${target} SYSTEM PRIVATE ${ARGN})
     target_link_libraries(${target} PRIVATE ${PROJECT_NAME} ${CMAKE_DL_LIBS})
+    ffx_raise_macos_minimum(${target})
     list(TRANSFORM FFX_EFFECTS PREPEND "f_" OUTPUT_VARIABLE plugins)
     list(TRANSFORM plugins APPEND "_${host}")
     # building the test builds the plugins it loads, so it never checks stale plugins against a fresh core
