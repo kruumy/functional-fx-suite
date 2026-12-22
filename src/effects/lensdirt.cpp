@@ -1,11 +1,14 @@
 #include "effects/lensdirt.hpp"
 #include "core/blur.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/glow.hpp"
+#include "core/memory.hpp"
 #include "core/mip.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -76,38 +79,82 @@ namespace functional_fx_suite::effects::lensdirt
         double specks = 0;
         double speck_size = 1;
 
-        // dirt at (nx, ny) in frame units, 0..1
-        [[nodiscard]] float at(double nx, double ny) const
+
+        // the dirt, 0..1, along n pixels of row y from x0
+        void row(const core::frame& f, int x0, int y, core::noise::row_noise& cache, float* out, int n) const
         {
             constexpr int OCTAVES = 4;
-            const double n = core::noise::fbm_2d(seed, nx / smudge_size, ny / smudge_size, OCTAVES);
+            const double step = 1.0 / f.width;
+            const double from = f.to_nx(x0 + 0.5);
+            const double ny = f.to_ny(y + 0.5);
+            cache.fbm_2d(seed, from / smudge_size, step / smudge_size, ny / smudge_size, OCTAVES, out, n);
             // only the noise's peaks become smudges, faded in over a soft edge
-            constexpr double LOW = 0.5;
-            constexpr double HIGH = 0.75;
-            const double smudge = std::clamp((n - LOW) / (HIGH - LOW), 0.0, 1.0);
-            double speck = 0.0;
+            constexpr float LOW = 0.5f;
+            constexpr float HIGH = 0.75f;
+            const auto amount = static_cast<float>(smudges);
+            for (int i = 0; i < n; ++i)
+            {
+                out[i] = amount * std::clamp((out[i] - LOW) / (HIGH - LOW), 0.0f, 1.0f);
+            }
+            add_specks(from, step, ny, out, n);
+            for (int i = 0; i < n; ++i)
+            {
+                out[i] = std::min(out[i], 1.0f);
+            }
+        }
+
+      private:
+        // every pixel takes the strongest speck over it; a speck reaches one cell past its own at most
+        void add_specks(double from, double step, double ny, float* out, int n) const
+        {
             const double cell = speck_size * SPECK_CELLS;
-            const double cx = std::floor(nx / cell);
-            const double cy = std::floor(ny / cell);
+            const double first = std::floor(from / cell) - 1.0;
+            const double last = std::floor((from + (step * (n - 1))) / cell) + 1.0;
+            const double row = std::floor(ny / cell);
+            const core::memory::scratch<float> strongest(static_cast<std::size_t>(n));
+            float* best = strongest.data();
+            std::fill_n(best, n, 0.0f);
             for (int j = -1; j <= 1; ++j)
             {
-                for (int i = -1; i <= 1; ++i)
+                const std::uint32_t row_seed = core::noise::combine(seed + 1, core::noise::cell(row + j));
+                for (double c = first; c <= last; ++c)
                 {
-                    const std::uint32_t h = core::noise::combine(
-                        core::noise::combine(seed + 1, core::noise::cell(cy + j)), core::noise::cell(cx + i));
+                    const std::uint32_t h = core::noise::combine(row_seed, core::noise::cell(c));
                     constexpr double PRESENT = 0.5;
                     if (core::noise::unit(h) > PRESENT)
                     {
                         continue;
                     }
-                    const double px = (cx + i + core::noise::unit(core::noise::hash(h + 1))) * cell;
-                    const double py = (cy + j + core::noise::unit(core::noise::hash(h + 2))) * cell;
+                    const double dy = ny - ((row + j + core::noise::unit(core::noise::hash(h + 2))) * cell);
                     const double r = speck_size * (0.3 + 0.7 * core::noise::unit(core::noise::hash(h + 3)));
-                    const double edge = std::clamp((r - std::hypot(nx - px, ny - py)) / (0.5 * r), 0.0, 1.0);
-                    speck = std::max(speck, edge * (0.3 + 0.7 * core::noise::unit(core::noise::hash(h + 4))));
+                    if (std::abs(dy) >= r)
+                    {
+                        continue;
+                    }
+                    const double px = (c + core::noise::unit(core::noise::hash(h + 1))) * cell;
+                    const auto level =
+                        static_cast<float>(0.3 + 0.7 * core::noise::unit(core::noise::hash(h + 4)));
+                    const double half = std::sqrt((r * r) - (dy * dy));
+                    const int begin = static_cast<int>(std::clamp(std::floor((px - half - from) / step), 0.0, n + 0.0));
+                    const int end =
+                        static_cast<int>(std::clamp(std::ceil((px + half - from) / step) + 1.0, 0.0, n + 0.0));
+                    // in units of the speck's radius
+                    const auto y2 = static_cast<float>((dy * dy) / (r * r));
+                    const auto x_step = static_cast<float>(step / r);
+                    const auto x_from = static_cast<float>((from + (step * begin) - px) / r);
+                    for (int i = 0; i < end - begin; ++i)
+                    {
+                        const float x = x_from + (x_step * static_cast<float>(i));
+                        const float edge = std::clamp((1.0f - std::sqrt((x * x) + y2)) * 2.0f, 0.0f, 1.0f);
+                        best[begin + i] = std::max(best[begin + i], edge * level);
+                    }
                 }
             }
-            return static_cast<float>(std::min(1.0, smudges * smudge + specks * speck));
+            const auto amount = static_cast<float>(specks);
+            for (int i = 0; i < n; ++i)
+            {
+                out[i] += amount * best[i];
+            }
         }
     };
 
@@ -118,10 +165,10 @@ namespace functional_fx_suite::effects::lensdirt
         core::rect bounds;
         int scale = 1;
 
-        [[nodiscard]] core::sample::pixel at(int x, int y) const
+        [[nodiscard]] FFX_INLINE core::simd::f4 at(int x, int y) const
         {
-            return core::sample::bilinear(low.view(), (x + 0.5 - bounds.x0) / scale, (y + 0.5 - bounds.y0) / scale,
-                                          core::sample::wrap::reflect);
+            return core::sample::bilinear4(low.view(), (x + 0.5 - bounds.x0) / scale, (y + 0.5 - bounds.y0) / scale,
+                                           core::sample::wrap::reflect);
         }
     };
 
@@ -152,72 +199,67 @@ namespace functional_fx_suite::effects::lensdirt
         const double rmax = std::max(std::hypot(std::max(cx, lw - cx), std::max(cy, lh - cy)), 1.0);
         const int rings = static_cast<int>(std::ceil(rmax)) + 2;
         const auto ring_size = static_cast<std::size_t>(ANGLES);
-        std::vector<std::array<float, 3>> polar(static_cast<std::size_t>(rings) * ring_size);
+        std::vector<core::simd::f4> polar(static_cast<std::size_t>(rings) * ring_size);
         const int half = std::min(ANGLES / 2 - 1, static_cast<int>(std::lround(pivot_deg / 360.0 * ANGLES)));
+        std::vector<std::array<double, 2>> turn(ring_size);
+        for (std::size_t a = 0; a < ring_size; ++a)
+        {
+            const double t = 2.0 * std::numbers::pi * static_cast<double>(a) / ANGLES;
+            turn[a] = {std::cos(t), std::sin(t)};
+        }
         core::parallel::for_range(0, rings, [&](int begin, int end) {
-            std::vector<std::array<float, 3>> ring(ring_size);
+            using core::simd::f4;
+            std::vector<f4> ring(ring_size);
             for (int r = begin; r < end; ++r)
             {
                 for (std::size_t a = 0; a < ring_size; ++a)
                 {
-                    const double t = 2.0 * std::numbers::pi * static_cast<double>(a) / ANGLES;
-                    const core::sample::pixel px = core::sample::bilinear(
-                        dn, cx + r * std::cos(t), cy + r * std::sin(t), core::sample::wrap::none);
-                    ring[a] = {px[0], px[1], px[2]};
+                    ring[a] = core::sample::bilinear4(dn, cx + r * turn[a][0], cy + r * turn[a][1],
+                                                      core::sample::wrap::none);
                 }
                 // a running sum over the 2 * half + 1 angles around each one, wrapping round the ring
-                std::array<double, 3> run{};
+                f4 run{};
                 for (int a = -half; a <= half; ++a)
                 {
-                    const auto& v = ring[static_cast<std::size_t>((a + ANGLES) % ANGLES)];
-                    for (std::size_t c = 0; c < 3; ++c)
-                    {
-                        run[c] += v[c];
-                    }
+                    run += ring[static_cast<std::size_t>((a + ANGLES) % ANGLES)];
                 }
-                const double inv = 1.0 / (2 * half + 1);
+                const float inv = 1.0f / static_cast<float>((2 * half) + 1);
+                f4* o = polar.data() + (static_cast<std::size_t>(r) * ring_size);
                 for (int a = 0; a < ANGLES; ++a)
                 {
-                    auto& o = polar[(static_cast<std::size_t>(r) * ring_size) + static_cast<std::size_t>(a)];
-                    for (std::size_t c = 0; c < 3; ++c)
-                    {
-                        o[c] = static_cast<float>(run[c] * inv);
-                    }
-                    const auto& in = ring[static_cast<std::size_t>((a + half + 1) % ANGLES)];
-                    const auto& gone = ring[static_cast<std::size_t>((a - half + ANGLES) % ANGLES)];
-                    for (std::size_t c = 0; c < 3; ++c)
-                    {
-                        run[c] += in[c] - gone[c];
-                    }
+                    o[a] = run * inv;
+                    run += ring[static_cast<std::size_t>((a + half + 1) % ANGLES)] -
+                           ring[static_cast<std::size_t>((a - half + ANGLES) % ANGLES)];
                 }
             }
         });
 
         // back to pixels, half a turn round: the mirror through the centre
-        out.low = core::buffer(core::rect{0, 0, lw, lh}, 4);
+        out.low = core::buffer::uninitialized(core::rect{0, 0, lw, lh}, 4);
         const core::image& lo = out.low.view();
-        core::parallel::for_pixels(lo.bounds, [&](int i, int j) {
-            const double dx = i + 0.5 - cx;
-            const double dy = j + 0.5 - cy;
-            const double r = std::min(std::hypot(dx, dy), rings - 1.001);
-            double a = (std::atan2(dy, dx) + std::numbers::pi) / (2.0 * std::numbers::pi) * ANGLES;
-            a -= std::floor(a / ANGLES) * ANGLES;
-            const int r0 = static_cast<int>(r);
-            const int a0 = static_cast<int>(a) % ANGLES;
-            const int a1 = (a0 + 1) % ANGLES;
-            const auto tr = static_cast<float>(r - r0);
-            const auto ta = static_cast<float>(a - std::floor(a));
-            const auto pv = [&](int rr, int aa) -> const std::array<float, 3>& {
-                return polar[(static_cast<std::size_t>(rr) * ring_size) + static_cast<std::size_t>(aa)];
-            };
-            float* o = lo.at(i, j);
-            for (std::size_t c = 0; c < 3; ++c)
+        core::rows::each(lo.bounds, [&](int j) {
+            using core::simd::f4;
+            const auto dy = static_cast<float>(j + 0.5 - cy);
+            const auto last_ring = static_cast<float>(rings - 1.001);
+            float* o = lo.at(0, j);
+            for (int i = 0; i < lw; ++i, o += 4)
             {
-                const float near = pv(r0, a0)[c] + (pv(r0, a1)[c] - pv(r0, a0)[c]) * ta;
-                const float far = pv(r0 + 1, a0)[c] + (pv(r0 + 1, a1)[c] - pv(r0 + 1, a0)[c]) * ta;
-                o[c] = near + (far - near) * tr;
+                const auto dx = static_cast<float>(i + 0.5 - cx);
+                const float r = std::min(core::fastmath::hypot(dx, dy), last_ring);
+                const float a = (core::fastmath::atan2_turns(dy, dx) + 0.5f) * static_cast<float>(ANGLES);
+                const int r0 = static_cast<int>(r);
+                const int whole = static_cast<int>(a);
+                const int a0 = whole % ANGLES;
+                const int a1 = (a0 + 1) % ANGLES;
+                const float tr = r - static_cast<float>(r0);
+                const float ta = a - static_cast<float>(whole);
+                const f4* near = polar.data() + (static_cast<std::size_t>(r0) * ring_size);
+                const f4* far = near + ring_size;
+                const f4 n = near[a0] + ((near[a1] - near[a0]) * ta);
+                const f4 m = far[a0] + ((far[a1] - far[a0]) * ta);
+                core::simd::store4(o, n + ((m - n) * tr));
+                o[3] = 1.0f;
             }
-            o[3] = 1.0f;
         });
         const double soft = blur_px / k;
         core::blur::gaussian(lo, soft, soft, core::blur::edge::reflect);
@@ -226,6 +268,7 @@ namespace functional_fx_suite::effects::lensdirt
 
     static void render(const core::render_args& args)
     {
+        using core::simd::f4;
         const core::param_values& v = *args.params;
         const core::frame& f = args.geometry;
         const core::rect& sb = args.src.bounds;
@@ -263,42 +306,49 @@ namespace functional_fx_suite::effects::lensdirt
         const int combine = v.choice(p::combine);
         const int show = v.choice(p::show);
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            std::array<float, 3> d{};
-            if (args.background != nullptr)
+        const f4 paint{flare_color[0], flare_color[1], flare_color[2], 0.0f};
+        const core::rect& out = dst.bounds;
+        const int w = out.width();
+        core::parallel::for_range(out.y0, out.y1, [&](int y_begin, int y_end) {
+            core::noise::row_noise cache;
+            const core::memory::scratch<float> built(static_cast<std::size_t>(std::max(w, 0)));
+            for (int y = y_begin; y < y_end; ++y)
             {
-                if (args.background->bounds.contains(x, y))
+                const float* own = nullptr; // the dirt layer's pixels
+                if (args.background == nullptr)
                 {
-                    const float* b = args.background->at(x, y);
-                    d = {std::max(b[0], 0.0f), std::max(b[1], 0.0f), std::max(b[2], 0.0f)};
+                    dirt.row(f, out.x0, y, cache, built.data(), w);
                 }
-            }
-            else
-            {
-                d.fill(dirt.at(f.to_nx(x + 0.5), f.to_ny(y + 0.5)));
-            }
-            const float* li = l.bounds.contains(x, y) ? l.at(x, y) : nullptr;
-            const core::sample::pixel fl = flare.low.view_if_set() != nullptr ? flare.at(x, y) : core::sample::pixel{};
-            std::array<float, 4> fr{};
-            for (std::size_t c = 0; c < 3; ++c)
-            {
-                const float lc = li != nullptr ? li[c] : 0.0f;
-                const float fc = std::max(fl[c], 0.0f) * flare_color[c];
-                const float lit = (d[c] * lc * intensity) + (fc * (haze + ((1.0f - haze) * d[c])));
-                fr[c] = show == 1 ? (lc * intensity) + fc : show == 2 ? d[c] : lit;
-            }
-            fr[3] = show != 0 ? 1.0f : std::min(1.0f, std::max({fr[0], fr[1], fr[2]}));
-            std::array<float, 4> bg{};
-            if (sb.contains(x, y))
-            {
-                std::copy_n(args.src.at(x, y), 4, bg.begin());
-            }
-            float* o = dst.at(x, y);
-            for (std::size_t c = 0; c < 4; ++c)
-            {
-                o[c] = show != 0 || combine == 2 ? fr[c]
-                       : combine == 1            ? bg[c] + fr[c]
-                                                 : core::color::screen_super(bg[c], fr[c]);
+                else if (y >= args.background->bounds.y0 && y < args.background->bounds.y1)
+                {
+                    own = args.background->at(args.background->bounds.x0, y);
+                }
+                float* o = dst.at(out.x0, y);
+                for (int i = 0; i < w; ++i, o += 4)
+                {
+                    const int x = out.x0 + i;
+                    f4 d{};
+                    if (args.background == nullptr)
+                    {
+                        d += built[static_cast<std::size_t>(i)];
+                    }
+                    else if (own != nullptr && x >= args.background->bounds.x0 && x < args.background->bounds.x1)
+                    {
+                        const std::ptrdiff_t at = x - args.background->bounds.x0;
+                        d = core::simd::max(core::simd::load4(own + (at * 4)), f4{});
+                    }
+                    const f4 lc = l.bounds.contains(x, y) ? core::simd::load4(l.at(x, y)) * intensity : f4{};
+                    const f4 fc =
+                        flare.low.view_if_set() != nullptr ? core::simd::max(flare.at(x, y), f4{}) * paint : f4{};
+                    f4 fr = show == 1   ? lc + fc
+                            : show == 2 ? d
+                                        : (d * lc) + (fc * (haze + ((1.0f - haze) * d)));
+                    fr[3] = show != 0 ? 1.0f : std::min(1.0f, std::max(std::max(fr[0], fr[1]), fr[2]));
+                    const f4 bg = sb.contains(x, y) ? core::simd::load4(args.src.at(x, y)) : f4{};
+                    const f4 screened =
+                        core::simd::max(bg + fr - (bg * fr), core::simd::max(bg, fr));
+                    core::simd::store4(o, show != 0 || combine == 2 ? fr : combine == 1 ? bg + fr : screened);
+                }
             }
         });
     }

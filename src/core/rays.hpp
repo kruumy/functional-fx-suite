@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/buffer.hpp"
+#include "core/glow.hpp"
 #include "core/noise.hpp"
 #include "core/render_args.hpp"
 #include <array>
@@ -39,7 +40,8 @@ namespace functional_fx_suite::core::rays
         std::uint32_t seed = 0;
         double x = 0; // shift + time * speed
         double y = 0;
-        [[nodiscard]] float at(double nx, double ny) const;
+        // out[i] = its value at (nx + i * step, ny)
+        void row(noise::row_noise& cache, double nx, double step, double ny, float* out, int n) const;
     };
 
     // the path from the params f_rays and f_edgerays both declare, `P` being the effect's param enum;
@@ -67,6 +69,19 @@ namespace functional_fx_suite::core::rays
 
     // streaks the generator's rgb toward the centre on a grid reduced by the Rays Res level
     [[nodiscard]] buffer streak(const render_args& args, const path& s, const image& gen);
+
+    // how expand() colors the rays: rgb times `shade`; alpha is the brightest channel of rgb times `light`, up to 1,
+    // times `alpha`
+    struct coloring
+    {
+        rgb shade{1, 1, 1};
+        rgb light{1, 1, 1};
+        double alpha = 0;
+    };
+
+    // the streaked grid at full size over `area`, colored, times the atmosphere
+    [[nodiscard]] buffer expand(const render_args& args, const image& grid, int res_level, const rect& area,
+                                const glow::atmosphere& atmosphere, const coloring& c);
 
     // composite into args.dst: `rays` (rgb + alpha) screened over source-over-background,
     // or under the source by `under`; with `dark`, its rgb darkens by an inverted screen and is mixed in by
