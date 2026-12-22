@@ -716,7 +716,7 @@ namespace functional_fx_suite::tests::effects_test
                 set(fx, v, "band_frequency", 0.0);
                 set(fx, v, "fast_forward_amount", ff);
             });
-            check(std::isfinite(zero.sum_diff) &&
+            check(core::finite(zero.sum_diff) &&
                       zero.sum_diff == run("f_tvdamage", src.view(),
                                            [](const core::effect& fx, core::param_values& v) {
                                                set(fx, v, "fast_forward_amount", 0.0);

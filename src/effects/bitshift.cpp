@@ -70,21 +70,23 @@ namespace functional_fx_suite::effects::bitshift
             const float* s = src.at(in.x0, y);
             float* d = dst.at(in.x0, y);
             const float inv_max = 1.0f / max;
-            const auto turn = [&](float straight, std::uint32_t up) {
+            // blended from the value as it is, so Amount 0 passes it through to the last bit
+            const auto turn = [&](float value, float a, float inv, std::uint32_t up) {
+                const float straight = value * inv;
                 const auto q = static_cast<std::uint32_t>(
                     static_cast<std::int32_t>((std::clamp(straight, 0.0f, 1.0f) * max) + 0.5f));
                 const std::uint32_t x = q ^ xor_bits;
                 const std::uint32_t turned = ((x << up) | (x >> (static_cast<std::uint32_t>(bits) - up))) & keep;
-                return core::color::lerp(straight, static_cast<float>(static_cast<std::int32_t>(turned)) * inv_max,
-                                         amount);
+                return core::color::lerp(a > 0.0f ? value : 0.0f,
+                                         static_cast<float>(static_cast<std::int32_t>(turned)) * inv_max * a, amount);
             };
             for (std::ptrdiff_t x = 0; x < static_cast<std::ptrdiff_t>(in.width()) * 4; x += 4)
             {
                 const float a = s[x + 3];
                 const float inv = a > 0.0f ? 1.0f / a : 0.0f;
-                d[x] = turn(s[x] * inv, left[0]) * a;
-                d[x + 1] = turn(s[x + 1] * inv, left[1]) * a;
-                d[x + 2] = turn(s[x + 2] * inv, left[2]) * a;
+                d[x] = turn(s[x], a, inv, left[0]);
+                d[x + 1] = turn(s[x + 1], a, inv, left[1]);
+                d[x + 2] = turn(s[x + 2], a, inv, left[2]);
                 d[x + 3] = a;
             }
         });
