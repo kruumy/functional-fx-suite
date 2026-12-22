@@ -934,9 +934,7 @@ namespace functional_fx_suite::tests::effects_test
             core::buffer dirty = solid(out.view().bounds, 1e4f);
             args.dst = dirty.view();
             fx->render(args);
-            // sums may round differently from run to run, in their last bit
-            const auto close = [](float a, float b) { return std::abs(a - b) < 1e-5f; };
-            check(std::ranges::equal(floats(out.view()), floats(dirty.view()), close),
+            check(std::ranges::equal(floats(out.view()), floats(dirty.view())),
                   std::format("{} writes every pixel of its output", fx->name));
             // nothing of the source in view
             const core::buffer beside(core::rect{100, 60, 120, 70}, 4);

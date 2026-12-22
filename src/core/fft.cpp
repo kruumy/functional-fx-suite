@@ -241,8 +241,15 @@ namespace functional_fx_suite::core::fft
             }
         }
     }
-    FFX_INLINE static void scatter(const lanes* column, lanes* grid, int w, int y_begin, int y_end, int b, bool opposite)
+    // `blocks` of 8 frequencies are scattered in all, each on a thread of its own. The last one reaches past the middle
+    // into the opposite ones, or past the end of a short row, and only the first writer below may write those.
+    FFX_INLINE static void scatter(const lanes* column, lanes* grid, int w, int y_begin, int y_end, int b, int blocks,
+                                   bool opposite)
     {
+        const auto writes = [&](int l) {
+            const int k = (b * LANES) + l;
+            return k < w && (!opposite || frequency(b, l, true, w) >= blocks * LANES);
+        };
         for (int y = y_begin; y < y_end; y += LANES)
         {
             lanes* block = grid + (static_cast<std::ptrdiff_t>(y / LANES) * w);
@@ -257,7 +264,10 @@ namespace functional_fx_suite::core::fft
             simd::transpose8(im);
             for (int l = 0; l < LANES; ++l)
             {
-                block[frequency(b, l, opposite, w)] = {re[l], im[l]};
+                if (writes(l))
+                {
+                    block[frequency(b, l, opposite, w)] = {re[l], im[l]};
+                }
             }
         }
     }
@@ -431,7 +441,7 @@ namespace functional_fx_suite::core::fft
                             }
                         }
                         const lanes* r = cols_.run<true>(line, line + n);
-                        scatter(r, grid.data(), gw, first_block * LANES, last, b, side == 1);
+                        scatter(r, grid.data(), gw, first_block * LANES, last, b, col_blocks_, side == 1);
                     }
                 }
             });

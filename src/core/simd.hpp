@@ -82,6 +82,14 @@ namespace functional_fx_suite::core::simd
         {
             return a + all(k);
         }
+        friend vec operator+(T k, const vec& a)
+        {
+            return all(k) + a;
+        }
+        friend vec operator-(const vec& a, T k)
+        {
+            return a - all(k);
+        }
         friend vec operator*(const vec& a, T k)
         {
             return a * all(k);
@@ -89,6 +97,10 @@ namespace functional_fx_suite::core::simd
         vec& operator+=(const vec& o)
         {
             return *this = *this + o;
+        }
+        vec& operator+=(T k)
+        {
+            return *this = *this + k;
         }
     };
 #endif
