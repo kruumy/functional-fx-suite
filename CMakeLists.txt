@@ -40,13 +40,16 @@ add_library(${PROJECT_NAME} STATIC
     src/core/blur.cpp
     src/core/bokeh.cpp
     src/core/color.cpp
+    src/core/cpu.cpp
     src/core/edges.cpp
     src/core/fft.cpp
     src/core/flare.cpp
     src/core/flow.cpp
     src/core/glow.cpp
     src/core/mask.cpp
+    src/core/memory.cpp
     src/core/mip.cpp
+    src/core/parallel.cpp
     src/core/retime.cpp
     src/core/rays.cpp
     src/core/warp.cpp
@@ -118,11 +121,16 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/zblur.cpp
     src/effects/zdefocus.cpp
 )
+find_package(Threads REQUIRED)
 target_include_directories(${PROJECT_NAME} PUBLIC src)
+target_link_libraries(${PROJECT_NAME} PUBLIC Threads::Threads)
 if(MSVC)
     target_compile_options(${PROJECT_NAME} PUBLIC /W4 /permissive- /utf-8 /fp:fast /EHsc)
 else()
-    target_compile_options(${PROJECT_NAME} PUBLIC -Wall -Wextra -Wpedantic)
+    # the parts of -ffast-math the pixel loops need to vectorize, matching /fp:fast above. Not -ffast-math itself: linked
+    # into a shared library it can switch the host's threads to flushing denormals
+    target_compile_options(${PROJECT_NAME} PUBLIC -Wall -Wextra -Wpedantic -fno-math-errno -fno-trapping-math
+        -fno-signed-zeros -ffinite-math-only -fassociative-math -freciprocal-math -ffp-contract=fast)
 endif()
 
 if(FFX_BUILD_TESTS)
@@ -131,11 +139,13 @@ if(FFX_BUILD_TESTS)
     target_link_libraries(fxrender PRIVATE ${PROJECT_NAME})
     add_executable(effects_test tests/effects_test.cpp)
     target_link_libraries(effects_test PRIVATE ${PROJECT_NAME})
+    add_executable(fxbench tools/fxbench.cpp)
+    target_link_libraries(fxbench PRIVATE ${PROJECT_NAME})
     add_test(NAME effects_test COMMAND effects_test)
     if(APPLE)
         # std::format of floats needs to_chars, which Apple's libc++ only ships from macOS 13.3;
         # these never ship, so raise their minimum and leave the plugins at CMAKE_OSX_DEPLOYMENT_TARGET
-        foreach(target fxrender effects_test)
+        foreach(target fxrender fxbench effects_test)
             target_compile_options(${target} PRIVATE -mmacosx-version-min=13.3)
             target_link_options(${target} PRIVATE -mmacosx-version-min=13.3)
         endforeach()
