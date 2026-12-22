@@ -5,8 +5,9 @@
 #include "core/edges.hpp"
 #include "core/glow.hpp"
 #include "core/mask.hpp"
+#include "core/memory.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <array>
@@ -312,14 +313,14 @@ namespace functional_fx_suite::effects::filmdamage
     using rgb = std::array<double, 3>;
 
     // a gaussian-like value with standard deviation 0.5 from one hash
-    static double grain_noise(std::uint32_t h)
+    FFX_INLINE static float grain_noise(std::uint32_t h)
     {
-        double sum = 0.0;
+        float sum = 0.0f;
         for (std::uint32_t i = 0; i < 4; ++i)
         {
-            sum += core::noise::unit(core::noise::combine(h, i));
+            sum += core::noise::unit_f(core::noise::combine(h, i));
         }
-        return (sum - 2.0) * std::numbers::sqrt3 * 0.5;
+        return (sum - 2.0f) * static_cast<float>(std::numbers::sqrt3 * 0.5);
     }
 
     // which film frame the grain belongs to: per field (rows alternate), per frame, or following a 3:2 pulldown
@@ -704,12 +705,18 @@ namespace functional_fx_suite::effects::filmdamage
         const bool mono = v.toggle(p::grain_mono);
         const int hold = v.choice(p::grain_hold);
         const std::uint32_t grain_seed = core::noise::seed_bits(seed + 0.123);
-        const auto grain_hash = [&](int x, int y, int c) {
-            const auto [px, py] = core::damage::frame_pixel(f, x, y);
+        // channel c of a row of grain, `step` floats per pixel; x0 is where the row starts
+        const auto grain_row = [&](int x0, int y, int c, float* out, int step, int n) {
+            const auto [px, py] = core::damage::frame_pixel(f, x0, y);
             const std::uint32_t frame_hash = core::noise::combine(
                 grain_seed, static_cast<std::uint32_t>(grain_frame(hold, frame, static_cast<int>(py & 1U))));
-            const std::uint32_t pixel = core::noise::combine(core::noise::combine(frame_hash, px), py);
-            return core::noise::combine(pixel, mono ? 0U : static_cast<std::uint32_t>(c));
+            const std::uint32_t channel = mono ? 0U : static_cast<std::uint32_t>(c);
+            for (int i = 0; i < n; ++i)
+            {
+                const std::uint32_t pixel =
+                    core::noise::combine(core::noise::combine(frame_hash, px + static_cast<std::uint32_t>(i)), py);
+                out[i * step] = grain_noise(core::noise::combine(pixel, channel));
+            }
         };
         core::buffer grain;
         const double grain_blur = std::max(0.0, v.scalar(p::grain_blur));
@@ -717,16 +724,10 @@ namespace functional_fx_suite::effects::filmdamage
         {
             grain.reset(src.bounds, 3);
             const core::image& g = grain.view();
-            core::parallel::for_range(g.bounds.y0, g.bounds.y1, [&](int y_begin, int y_end) {
-                for (int y = y_begin; y < y_end; ++y)
+            core::rows::each(g.bounds, [&](int y) {
+                for (int c = 0; c < 3; ++c)
                 {
-                    for (int x = g.bounds.x0; x < g.bounds.x1; ++x)
-                    {
-                        for (int c = 0; c < 3; ++c)
-                        {
-                            g.at(x, y)[c] = static_cast<float>(grain_noise(grain_hash(x, y, c)));
-                        }
-                    }
+                    grain_row(g.bounds.x0, y, c, g.at(g.bounds.x0, y) + c, 3, g.bounds.width());
                 }
             });
             const std::array channel_blur{v.scalar(p::grain_blur_red), v.scalar(p::grain_blur_green),
@@ -751,31 +752,45 @@ namespace functional_fx_suite::effects::filmdamage
             darks[c] = static_cast<float>(v.vec(p::tint_darks)[c] + v.scalar(p::offset_darks));
         }
         core::parallel::for_range(fl.bounds.y0, fl.bounds.y1, [&](int y_begin, int y_end) {
+            const int n = fl.bounds.width();
+            const core::memory::scratch<float> fresh(static_cast<std::size_t>(std::max(n, 0)));
+            const auto from = static_cast<float>(darks_amp);
+            const auto rise = static_cast<float>((1.0 - darks_amp) / MIDTONE_POS);
+            const auto climb = static_cast<float>((brights_amp - 1.0) / (1.0 - MIDTONE_POS));
+            constexpr auto MIDDLE = static_cast<float>(MIDTONE_POS);
             for (int y = y_begin; y < y_end; ++y)
             {
-                for (int x = fl.bounds.x0; x < fl.bounds.x1; ++x)
+                float* d = fl.at(fl.bounds.x0, y);
+                for (int c = 0; grain_amp != 0.0 && c < 3; ++c)
                 {
-                    float* d = fl.at(x, y);
-                    core::color::rgb c{d[0], d[1], d[2]};
-                    if (grain_amp != 0.0)
+                    const bool blurred = grain.view().data != nullptr;
+                    if (!blurred && (c == 0 || !mono))
                     {
-                        for (int ch = 0; ch < 3; ++ch)
-                        {
-                            const double level = std::clamp(static_cast<double>(c[ch]), 0.0, 1.0);
-                            const double response =
-                                level < MIDTONE_POS
-                                    ? darks_amp + (1.0 - darks_amp) * level / MIDTONE_POS
-                                    : 1.0 + (brights_amp - 1.0) * (level - MIDTONE_POS) / (1.0 - MIDTONE_POS);
-                            const double n = grain.view().data != nullptr ? grain.view().at(x, y)[ch]
-                                                                          : grain_noise(grain_hash(x, y, ch));
-                            c[ch] += static_cast<float>(amps[ch] * response * n);
-                        }
+                        grain_row(fl.bounds.x0, y, c, fresh.data(), 1, n);
                     }
-                    c = core::color::sat_scale(c, saturation);
-                    for (int ch = 0; ch < 3; ++ch)
+                    const float* g = blurred ? grain.view().at(fl.bounds.x0, y) + c : fresh.data();
+                    const int step = blurred ? 3 : 1;
+                    const auto amp = static_cast<float>(amps[c]);
+                    for (int x = 0; x < n; ++x)
                     {
-                        d[ch] = core::color::scale_lights_offset_darks(c[ch], lights[ch], darks[ch]);
+                        const float level = std::clamp(d[(x * 3) + c], 0.0f, 1.0f);
+                        const float dark = from + (rise * level);
+                        const float bright = 1.0f + (climb * (level - MIDDLE));
+                        d[(x * 3) + c] += amp * (level < MIDDLE ? dark : bright) * g[x * step];
                     }
+                }
+                // scale_lights_offset_darks() of the saturated color
+                std::array<float, 3> scale{};
+                for (int c = 0; c < 3; ++c)
+                {
+                    scale[c] = core::color::scale_lights_offset_darks(1.0f, lights[c], darks[c]) - darks[c];
+                }
+                for (int x = 0; x < n; ++x, d += 3)
+                {
+                    const core::color::rgb c = core::color::sat_scale({d[0], d[1], d[2]}, saturation);
+                    d[0] = (c[0] * scale[0]) + darks[0];
+                    d[1] = (c[1] * scale[1]) + darks[1];
+                    d[2] = (c[2] * scale[2]) + darks[2];
                 }
             }
         });
@@ -836,7 +851,7 @@ namespace functional_fx_suite::effects::filmdamage
         const core::image* proj = &fl;
         if (yshift != 0.0)
         {
-            shaken.reset(src.bounds, 3);
+            shaken = core::buffer::uninitialized(src.bounds, 3);
             const core::image& s = shaken.view();
             const double wrap = (1.0 + v.scalar(p::interframe_border_height)) * 2.0 * aspect;
             core::parallel::for_range(s.bounds.y0, s.bounds.y1, [&](int y_begin, int y_end) {
@@ -846,11 +861,7 @@ namespace functional_fx_suite::effects::filmdamage
                     const double sy = yy + yshift + aspect;
                     const double wy = sy - std::floor(sy / wrap) * wrap - aspect;
                     const double py = f.to_px_y(wy / core::XY_PER_FRAME_UNIT);
-                    for (int x = s.bounds.x0; x < s.bounds.x1; ++x)
-                    {
-                        const core::sample::pixel q = core::sample::bilinear(fl, x + 0.5, py, core::sample::wrap::none);
-                        std::copy_n(q.begin(), 3, s.at(x, y));
-                    }
+                    core::sample::shifted_row<3>(fl, s.bounds.x0 + 0.5, py, s.at(s.bounds.x0, y), s.bounds.width());
                 }
             });
             proj = &shaken.view();
@@ -889,47 +900,64 @@ namespace functional_fx_suite::effects::filmdamage
         const std::uint32_t frame_seed = core::noise::seed_bits(seed + static_cast<double>(frame));
         const double px = core::XY_PER_FRAME_UNIT / f.width;
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+        const core::rect in = core::rows::clear_outside(dst, src.bounds);
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            const int n = in.width();
+            const core::memory::scratch<float> work(static_cast<std::size_t>(std::max(n, 0)) * 4);
+            float* keep = work.data();
+            float* c = keep + n;
+            const double xx = f.to_nx(in.x0 + 0.5) * core::XY_PER_FRAME_UNIT;
+            const auto amount = static_cast<float>(vignette);
             for (int y = y_begin; y < y_end; ++y)
             {
                 const double yy = f.to_ny(y + 0.5) * core::XY_PER_FRAME_UNIT;
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
+                std::fill_n(keep, n, 1.0f);
+                if (vignette != 0.0)
                 {
-                    float* d = dst.at(x, y);
-                    if (!src.bounds.contains(x, y))
+                    core::damage::vignette_row(frame_seed, f, in.x0, y, xx, px, yy, v.scalar(p::vignette_radius),
+                                               v.scalar(p::vignette_rel_height), v.scalar(p::vignette_edge_softness),
+                                               keep, n);
+                }
+                const float* s = proj->at(in.x0, y);
+                for (int x = 0; x < n; ++x)
+                {
+                    const float k = gain * (1.0f + ((keep[x] - 1.0f) * amount));
+                    c[x * 3] = s[x * 3] * k;
+                    c[(x * 3) + 1] = s[(x * 3) + 1] * k;
+                    c[(x * 3) + 2] = s[(x * 3) + 2] * k;
+                }
+                for (const hair& h : hairs)
+                {
+                    if (yy < h.y0 - px || yy > h.y1 + px)
                     {
-                        std::fill_n(d, 4, 0.0f);
                         continue;
                     }
-                    const double xx = f.to_nx(x + 0.5) * core::XY_PER_FRAME_UNIT;
-                    const float* s = proj->at(x, y);
-                    const auto keep = static_cast<float>(
-                        vignette != 0.0
-                            ? 1.0 + (core::damage::vignette_keep(xx, yy, v.scalar(p::vignette_radius),
-                                                                 v.scalar(p::vignette_rel_height),
-                                                                 v.scalar(p::vignette_edge_softness),
-                                                                 core::damage::pixel_static(frame_seed, f, x, y)) -
-                                     1.0) *
-                                        vignette
-                            : 1.0);
-                    std::array<float, 3> c{};
-                    for (int ch = 0; ch < 3; ++ch)
+                    const auto column = [&](double at) {
+                        return static_cast<int>(std::clamp((at - xx) / px, -1.0, n + 0.0));
+                    };
+                    const int to = std::min(column(h.x1 + px) + 2, n);
+                    for (int x = std::max(column(h.x0 - px) - 1, 0); x < to; ++x)
                     {
-                        c[ch] = s[ch] * gain * keep;
-                    }
-                    for (const hair& h : hairs)
-                    {
-                        if (const auto k = static_cast<float>(hair_alpha(h, xx, yy, px)) * hair_opacity; k > 0.0f)
+                        if (const auto k = static_cast<float>(hair_alpha(h, xx + (px * x), yy, px)) * hair_opacity;
+                            k > 0.0f)
                         {
                             for (int ch = 0; ch < 3; ++ch)
                             {
-                                c[ch] = core::color::lerp(c[ch], static_cast<float>(hair_color[ch]), k);
+                                float& to_mix = c[(x * 3) + ch];
+                                to_mix = core::color::lerp(to_mix, static_cast<float>(hair_color[ch]), k);
                             }
                         }
                     }
-                    const float a = src.at(x, y)[3];
-                    std::ranges::transform(c, d, [a](float value) { return value * a; });
-                    d[3] = a;
+                }
+                const float* own = src.at(in.x0, y);
+                float* d = dst.at(in.x0, y);
+                for (int x = 0; x < n; ++x)
+                {
+                    const float a = own[(x * 4) + 3];
+                    d[x * 4] = c[x * 3] * a;
+                    d[(x * 4) + 1] = c[(x * 3) + 1] * a;
+                    d[(x * 4) + 2] = c[(x * 3) + 2] * a;
+                    d[(x * 4) + 3] = a;
                 }
             }
         });

@@ -2,7 +2,8 @@
 #include "core/blur.hpp"
 #include "core/flow.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
+#include "core/simd.hpp"
 #include "core/retime.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
@@ -72,35 +73,59 @@ namespace functional_fx_suite::effects::datamosh
         const auto move = [&](float f) { return static_cast<int>(std::lround(std::clamp(amount * f, -LIMIT, LIMIT))); };
 
         core::buffer moshed = key != 0 ? args.frame_at(key) : core::buffer::copy_of(args.src);
-        core::buffer before = moshed.view().data != nullptr ? core::buffer::copy_of(moshed.view()) : core::buffer{};
+        // the frame that the motion to the next one is measured from
+        core::buffer before;
+        core::image earlier = args.src;
+        if (key != 0 && moshed.view().data != nullptr)
+        {
+            before = core::buffer::copy_of(moshed.view());
+            earlier = before.view();
+        }
         for (int n = key + 1; n <= 0 && moshed.view().data != nullptr; ++n)
         {
             core::buffer fetched = n != 0 ? args.frame_at(n) : core::buffer{};
             const core::image& now = n != 0 ? fetched.view() : args.src;
-            const core::buffer flow = core::flow::measure(now, before.view(), smoothing);
+            const core::buffer flow = core::flow::measure(now, earlier, smoothing);
             const core::image& fl = flow.view();
             if (fl.data != nullptr && amount != 0.0)
             {
                 const core::image& m = moshed.view();
-                core::buffer next(m.bounds, 4);
-                core::parallel::for_pixels(m.bounds, [&](int x, int y) {
-                    // one move per block, like codec motion vectors, on a grid pinned to the frame centre
-                    int fx = x;
-                    int fy = y;
-                    if (block >= 1.0)
+                core::buffer next = core::buffer::uninitialized(m.bounds, 4);
+                // one move per block, like codec motion vectors, on a grid pinned to the frame centre: where each
+                // column's motion is read
+                const auto from = [&](int at, double centre, int low, int high) {
+                    const double middle =
+                        block >= 1.0 ? centre + ((std::floor((at - centre) / block) + 0.5) * block) : at + 0.0;
+                    return static_cast<int>(std::clamp(std::floor(middle), low + 0.0, high - 1.0));
+                };
+                std::vector<int> column(static_cast<std::size_t>(m.bounds.width()));
+                for (int x = m.bounds.x0; x < m.bounds.x1; ++x)
+                {
+                    column[static_cast<std::size_t>(x - m.bounds.x0)] =
+                        (from(x, g.cx, fl.bounds.x0, fl.bounds.x1) - fl.bounds.x0) * 2;
+                }
+                core::rows::each(m.bounds, [&](int y) {
+                    const float* f = fl.at(fl.bounds.x0, from(y, g.cy, fl.bounds.y0, fl.bounds.y1));
+                    float* d = next.view().at(m.bounds.x0, y);
+                    int seen = -1;
+                    int dx = 0;
+                    int dy = 0;
+                    for (int x = m.bounds.x0; x < m.bounds.x1; ++x, d += 4)
                     {
-                        fx = static_cast<int>(std::floor(g.cx + ((std::floor((x - g.cx) / block) + 0.5) * block)));
-                        fy = static_cast<int>(std::floor(g.cy + ((std::floor((y - g.cy) / block) + 0.5) * block)));
-                    }
-                    const float* f = fl.at(std::clamp(fx, fl.bounds.x0, fl.bounds.x1 - 1),
-                                           std::clamp(fy, fl.bounds.y0, fl.bounds.y1 - 1));
-                    // whole-pixel moves, as codec block copies are, so the image doesn't soften frame after frame
-                    int sx = x - move(f[0]);
-                    int sy = y - move(f[1]);
-                    if (core::sample::resolve(sx, m.bounds.x0, m.bounds.width(), core::sample::wrap::reflect) &&
-                        core::sample::resolve(sy, m.bounds.y0, m.bounds.height(), core::sample::wrap::reflect))
-                    {
-                        std::copy_n(m.at(sx, sy), 4, next.view().at(x, y));
+                        const int at = column[static_cast<std::size_t>(x - m.bounds.x0)];
+                        if (at != seen)
+                        {
+                            seen = at;
+                            dx = move(f[at]);
+                            dy = move(f[at + 1]);
+                        }
+                        // whole-pixel moves, as codec block copies are, so the image doesn't soften frame after frame
+                        int sx = x - dx;
+                        int sy = y - dy;
+                        const bool known =
+                            core::sample::resolve(sx, m.bounds.x0, m.bounds.width(), core::sample::wrap::reflect) &&
+                            core::sample::resolve(sy, m.bounds.y0, m.bounds.height(), core::sample::wrap::reflect);
+                        core::simd::store4(d, known ? core::simd::load4(m.at(sx, sy)) : core::simd::f4{});
                     }
                 });
                 moshed = std::move(next);
@@ -108,22 +133,16 @@ namespace functional_fx_suite::effects::datamosh
             // a frame the host has none of adds no motion
             if (now.data != nullptr)
             {
+                earlier = now;
                 before = std::move(fetched);
             }
         }
 
         const core::image& mo = moshed.view();
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (mo.data != nullptr && mo.bounds.contains(x, y))
-            {
-                std::copy_n(mo.at(x, y), 4, d);
-            }
-            else
-            {
-                std::fill_n(d, 4, 0.0f);
-            }
+        core::rows::each(core::rows::clear_outside(dst, mo.data != nullptr ? mo.bounds : core::rect{}), [&](int y) {
+            const core::rect in = dst.bounds.intersected(mo.bounds);
+            std::copy_n(mo.at(in.x0, y), static_cast<std::ptrdiff_t>(in.width()) * 4, dst.at(in.x0, y));
         });
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),
                           v.toggle(p::invert_mask));
