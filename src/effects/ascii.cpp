@@ -1,5 +1,6 @@
 #include "effects/ascii.hpp"
 #include "core/color.hpp"
+#include "core/finite.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
 #include <algorithm>
@@ -150,9 +151,10 @@ namespace functional_fx_suite::effects::ascii
                     out.gray = static_cast<float>(gray);
                     // gray picks the ramp level; the darkest level is a space
                     const double level = std::floor(gray / quant);
-                    out.glyph = gray <= quant ? 0
-                                              : font[static_cast<std::size_t>(
-                                                    std::clamp(level, 1.0, static_cast<double>(font.size())) - 1.0)];
+                    out.glyph = gray <= quant || !core::finite(gray)
+                                    ? 0
+                                    : font[static_cast<std::size_t>(
+                                          std::clamp(level, 1.0, static_cast<double>(font.size())) - 1.0)];
                 }
             }
         });

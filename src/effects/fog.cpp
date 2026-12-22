@@ -1,6 +1,7 @@
 #include "effects/fog.hpp"
 #include "core/color.hpp"
 #include "core/fastmath.hpp"
+#include "core/finite.hpp"
 #include "core/noise.hpp"
 #include "core/rows.hpp"
 #include "core/zdepth.hpp"
@@ -132,7 +133,7 @@ namespace functional_fx_suite::effects::fog
                     {
                         nx[x] = (g.to_nx(in.x0 + x + 0.5) - drift_x) / scale;
                         ny[x] = row;
-                        nz[x] = evolution + (static_cast<double>(depth[x]) * DEPTH_CELLS);
+                        nz[x] = evolution + (core::finite_or(depth + x, 0.0f) * DEPTH_CELLS);
                     }
                     constexpr double GAIN = 0.5;
                     core::noise::fbm_3d_many(seed, nx, ny, nz, 0.0, detail, GAIN, wisps, w);

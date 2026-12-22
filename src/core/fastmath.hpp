@@ -14,7 +14,8 @@ namespace functional_fx_suite::core::fastmath
     {
         // x = 2^e * m with m in [sqrt(1/2), sqrt(2))
         constexpr std::int32_t SQRT_HALF = 0x3f3504f3;
-        const auto bits = std::bit_cast<std::int32_t>(x) - SQRT_HALF;
+        // unsigned, as a stray negative x would overflow
+        const auto bits = static_cast<std::int32_t>(std::bit_cast<std::uint32_t>(x) - std::uint32_t{SQRT_HALF});
         const auto e = static_cast<float>(bits >> 23);
         const float m = std::bit_cast<float>((bits & 0x007fffff) + SQRT_HALF) - 1.0f;
         float p = -0.112971462f;

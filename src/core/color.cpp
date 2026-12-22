@@ -38,7 +38,8 @@ namespace functional_fx_suite::core::color
         const float hue = sextant / 6.0f + turns;
         float h6 = (hue - std::floor(hue)) * 6.0f;
         h6 = h6 >= 6.0f ? 0.0f : h6;
-        const int i = static_cast<int>(h6);
+        // a color that is not finite has no hue
+        const int i = std::clamp(static_cast<int>(h6), 0, 5);
         const float f = h6 - static_cast<float>(i);
         const float p = hi - delta;
         const float q = hi - delta * f;

@@ -2636,6 +2636,92 @@ namespace functional_fx_suite::tests::effects_test
         const run_result r = run("f_dither", src.view(), [](const core::effect&, core::param_values&) {});
         check(core::finite(r.out.view().at(4, 4)[1]), "f_dither renders a source holding NaN");
     }
+
+    // float footage can hold NaN, infinities and values too bright to square, which mustn't send a render out of bounds
+    static void wild_pixels()
+    {
+        // built from their bits, so fast-math builds keep them
+        for (const std::uint32_t bits : {0x7fc00000U, 0x7f800000U, 0xff800000U, 0x7149f2caU, 0xf149f2caU})
+        {
+            core::buffer src = card(96, 64);
+            src.view().at(40, 30)[1] = std::bit_cast<float>(bits);
+            for (const core::effect* fx : effects::catalog::all())
+            {
+                const core::param_values values(fx->params);
+                const core::buffer out(src.view().bounds, 4);
+                core::render_args args;
+                args.src = src.view();
+                args.dst = out.view();
+                args.frame_at = [&](int) { return core::buffer::copy_of(src.view()); };
+                args.params = &values;
+                args.geometry = centered_frame(96, 64);
+                args.time = 0.5;
+                args.mask = &src.view();
+                args.background = &src.view();
+                fx->render(args);
+            }
+        }
+    }
+
+    // Interp mode shares one padded transform between layers, which has to fit the widest of them
+    static void negative_defocus_widths()
+    {
+        const core::buffer src = card(96, 64);
+        core::buffer z(src.view().bounds, 4);
+        for (int y = 0; y < 64; ++y)
+        {
+            for (int x = 0; x < 96; ++x)
+            {
+                std::fill_n(z.view().at(x, y), 4, static_cast<float>(x) / 95.0f);
+            }
+        }
+        const auto widths = [](double rel) {
+            return [rel](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "width_rel_near", rel);
+                set(fx, v, "width_rel_far", rel);
+            };
+        };
+        const run_result wide = run("f_zdefocus", src.view(), widths(2.0), 0.0, &z.view());
+        const run_result flipped = run("f_zdefocus", src.view(), widths(-2.0), 0.0, &z.view());
+        check(std::ranges::equal(floats(wide.out.view()), floats(flipped.out.view()),
+                                 [](float a, float b) { return std::abs(a - b) < 1e-4f; }),
+              "f_zdefocus blurs by the size of a negative width");
+    }
+
+    // rounds to -2 as a double and to -3 as a float
+    static void shifts_short_of_half()
+    {
+        const core::buffer src = card(32, 16);
+        const core::effect& fx = *effects::catalog::find("f_timedisplace");
+        core::param_values values(fx.params);
+        for (const core::param& p : fx.params)
+        {
+            if (p.name.find("time_shift") != std::string_view::npos && p.kind == core::param_kind::scalar)
+            {
+                set(fx, values, p.name, -2.49999999);
+            }
+        }
+        const core::buffer out(src.view().bounds, 4);
+        std::set<int> read;
+        core::render_args args;
+        args.src = src.view();
+        args.dst = out.view();
+        args.params = &values;
+        args.geometry = centered_frame(32, 16);
+        args.time = 1.0;
+        args.background = &src.view();
+        args.mask = &src.view();
+        args.frame_at = [&](int offset) {
+            read.insert(offset);
+            return core::buffer::copy_of(src.view());
+        };
+        const std::vector<int> asked = fx.offsets(values, args.frame_number());
+        fx.render(args);
+        check(!read.empty() &&
+                  std::ranges::all_of(read, [&](int n) { return std::ranges::find(asked, n) != asked.end(); }),
+              "f_timedisplace reads the frames it asked for");
+        check(std::ranges::equal(floats(out.view()), floats(src.view())), "f_timedisplace leaves no pixel empty");
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -2673,5 +2759,8 @@ int main()
     functional_fx_suite::tests::effects_test::vhs_tapes();
     functional_fx_suite::tests::effects_test::dither_nan();
     functional_fx_suite::tests::effects_test::liquid_glasses();
+    functional_fx_suite::tests::effects_test::wild_pixels();
+    functional_fx_suite::tests::effects_test::negative_defocus_widths();
+    functional_fx_suite::tests::effects_test::shifts_short_of_half();
     return functional_fx_suite::tests::finish("");
 }
