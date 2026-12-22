@@ -6,7 +6,7 @@
 #include "core/glow.hpp"
 #include "core/mask.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <array>
@@ -283,6 +283,25 @@ namespace functional_fx_suite::effects::tvdamage
         return out;
     }
 
+    // out += amp * a row of n rgb pixels moved right by `shift` pixels, transparent past its ends, for the pixels
+    // [begin, end) of out
+    FFX_INLINE static void add_shifted(const float* row, int n, double shift, float amp, float* out, int begin, int end)
+    {
+        const double whole = std::floor(-shift);
+        const auto t = static_cast<float>(-shift - whole);
+        const auto by = static_cast<int>(std::clamp(whole, -1e8, 1e8));
+        const float near = amp * (1.0f - t);
+        const float far = amp * t;
+        for (int i = 3 * std::clamp(-by, begin, end); i < 3 * std::clamp(n - by, begin, end); ++i)
+        {
+            out[i] += near * row[i + (3 * by)];
+        }
+        for (int i = 3 * std::clamp(-by - 1, begin, end); i < 3 * std::clamp(n - by - 1, begin, end); ++i)
+        {
+            out[i] += far * row[i + (3 * by) + 3];
+        }
+    }
+
     static void render(const core::render_args& args)
     {
         const core::param_values& v = *args.params;
@@ -314,52 +333,52 @@ namespace functional_fx_suite::effects::tvdamage
             const double protect = core::blur::amount_px(PROTECT_WIDTH, f);
             core::blur::gaussian(hot.view(), protect, protect);
             const core::image& o = d0.view();
-            for (int y = o.bounds.y0; y < o.bounds.y1; ++y)
-            {
-                for (int x = o.bounds.x0; x < o.bounds.x1; ++x)
+            const auto k = static_cast<float>(b);
+            core::rows::each(o.bounds, [&](int y) {
+                float* d = o.at(o.bounds.x0, y);
+                const float* w = wide.view().at(o.bounds.x0, y);
+                const float* h = hot.view().at(o.bounds.x0, y);
+                for (int x = 0; x < o.bounds.width() * 3; x += 3)
                 {
-                    float* d = o.at(x, y);
-                    const float l = core::color::luma(d[0], d[1], d[2]);
+                    const float l = core::color::luma(d[x], d[x + 1], d[x + 2]);
                     for (int c = 0; c < 3; ++c)
                     {
-                        const auto glow =
-                            static_cast<float>(std::max(0.0, b * wide.view().at(x, y)[c] - b * hot.view().at(x, y)[c]));
-                        d[c] = (mono ? l : d[c]) - glow;
+                        const float glow = std::max(0.0f, k * (w[x + c] - h[x + c]));
+                        d[x + c] = (mono ? l : d[x + c]) - glow;
                     }
                 }
-            }
+            });
         }
         else if (mono)
         {
             const core::image& o = d0.view();
-            for (int y = o.bounds.y0; y < o.bounds.y1; ++y)
-            {
-                for (int x = o.bounds.x0; x < o.bounds.x1; ++x)
+            core::rows::each(o.bounds, [&](int y) {
+                float* d = o.at(o.bounds.x0, y);
+                for (int x = 0; x < o.bounds.width() * 3; x += 3)
                 {
-                    float* d = o.at(x, y);
-                    std::fill_n(d, 3, core::color::luma(d[0], d[1], d[2]));
+                    std::fill_n(d + x, 3, core::color::luma(d[x], d[x + 1], d[x + 2]));
                 }
-            }
+            });
         }
 
         // d1: ghosts, horizontal echoes (blurred by Blur) added and the sum renormalized
         const double ghosting = v.scalar(p::ghost_amp) * reception;
         const std::vector<ghost> ghosts = ghost_kernel(v, ghosting, f);
-        core::buffer d1(src.bounds, 3);
+        core::buffer d1;
+        if (ghosts.empty())
         {
-            core::buffer echoes(src.bounds, 3);
+            d1 = std::move(d0);
+        }
+        else
+        {
+            const core::rect& b = src.bounds;
+            const core::buffer echoes(b, 3);
             const core::image& e = echoes.view();
             const core::image& s = d0.view();
-            core::parallel::for_pixels(src.bounds, [&](int x, int y) {
-                float* d = e.at(x, y);
+            core::rows::each(b, [&](int y) {
                 for (const ghost& g : ghosts)
                 {
-                    const core::sample::pixel q =
-                        core::sample::bilinear(s, x + 0.5 - g.offset_px, y + 0.5, core::sample::wrap::none);
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        d[c] += g.amp * q[c];
-                    }
+                    add_shifted(s.at(b.x0, y), b.width(), g.offset_px, g.amp, e.at(b.x0, y), 0, b.width());
                 }
             });
             const double blur = core::blur::amount_px(v.scalar(p::blur) * 0.1, f);
@@ -367,17 +386,15 @@ namespace functional_fx_suite::effects::tvdamage
             double total = 1.0;
             std::ranges::for_each(ghosts, [&](const ghost& g) { total += g.amp; });
             const auto norm = static_cast<float>(1.0 / std::max(0.05, total));
-            const core::image& o = d1.view();
-            for (int y = o.bounds.y0; y < o.bounds.y1; ++y)
-            {
-                for (int x = o.bounds.x0; x < o.bounds.x1; ++x)
+            core::rows::each(b, [&](int y) {
+                const float* echo = e.at(b.x0, y);
+                float* d = s.at(b.x0, y);
+                for (int x = 0; x < b.width() * 3; ++x)
                 {
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        o.at(x, y)[c] = (s.at(x, y)[c] + e.at(x, y)[c]) * norm;
-                    }
+                    d[x] = (d[x] + echo[x]) * norm;
                 }
-            }
+            });
+            d1 = std::move(d0);
         }
 
         // horizontal hold: each row slides by a noise along y; its strength wanders over time
@@ -524,10 +541,32 @@ namespace functional_fx_suite::effects::tvdamage
             static_cast<float>(fade_time > 0.0 ? std::clamp(1.0 - (turn_off - (1.0 - fade_time)) / fade_time, 0.0, 1.0)
                                                : (turn_off == 1.0 ? 0.0 : 1.0));
 
-        core::buffer d12(src.bounds, 3);
+        const core::buffer d12 = core::buffer::uninitialized(src.bounds, 3);
         const core::image& out = d12.view();
         const core::image& d1v = d1.view();
-        core::parallel::for_range(src.bounds.y0, src.bounds.y1, [&](int y_begin, int y_end) {
+        const core::rect& b = src.bounds;
+        const int w = b.width();
+        const double x_first = to_xx(b.x0 + 0.5);
+        const double x_step = core::XY_PER_FRAME_UNIT / f.width;
+        const double xy_px = f.width / core::XY_PER_FRAME_UNIT;
+        std::array<std::uint32_t, 3> static_seeds{};
+        for (int ch = 0; ch < 3; ++ch)
+        {
+            static_seeds[ch] = core::noise::seed_bits(static_seed + (mono ? 0 : 0.01 * ch));
+        }
+        // d + (l - d) * t with d and l the halves of 2 x v around 1, t clamped
+        const auto contrast = [](float v, float t) {
+            const float i2 = v * 2.0f;
+            return core::color::dissolve(std::max(0.0f, i2 - 1.0f), std::min(1.0f, i2), t);
+        };
+        core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            core::noise::row_noise cache;
+            const core::memory::scratch<float> work(static_cast<std::size_t>(w) * 9);
+            float* c = work.data(); // the picture, interleaved
+            float* add = c + (static_cast<std::ptrdiff_t>(w) * 3);
+            float* spare = add + w;
+            float* grain = spare + w; // interleaved
+            float* keep = grain + (static_cast<std::ptrdiff_t>(w) * 3);
             for (int y = y_begin; y < y_end; ++y)
             {
                 const double yy = to_yy(y + 0.5);
@@ -545,10 +584,6 @@ namespace functional_fx_suite::effects::tvdamage
                     ff_mask = ff_amount * (yband + (yband * yband - yband) * CURVE);
                 }
                 const double v_wrapped = core::damage::floored_mod(aspect + yy + hold_y_shift, v_wrap) - aspect;
-                const core::damage::dashes border_dashes = core::damage::dropout_row(border, v_wrapped);
-                const core::damage::dashes ff_dashes =
-                    ff_mask != 0.0 ? core::damage::dropout_row(ff_dropouts, yy) : core::damage::dashes{};
-                const core::damage::dashes tape_dashes = core::damage::dropout_row(tape, yy);
 
                 const double bar_y = yy - bar_offset;
                 const double s1 = std::clamp(std::sin(TAU * bar_frequency * bar_y), center1 - edge1, center1 + edge1);
@@ -557,153 +592,216 @@ namespace functional_fx_suite::effects::tvdamage
                     (s1 - (center1 - edge1)) / (2.0 * edge1) * ((s2 + edge2) / (2.0 * edge2)) * (bars * 4.0 / 3.0) -
                     bars / 3.0;
                 const double lines = core::color::nsin(yy * scan_freq) * scanlines - (scanlines - 1.0) * 0.5;
-                const std::int64_t row = std::llround(std::floor(yy * ndots_y + dots_shift_y));
 
-                for (int x = src.bounds.x0; x < src.bounds.x1; ++x)
+                if (warped && h_wrap == 0.0)
                 {
-                    const double xx = to_xx(x + 0.5);
-                    std::array<double, 3> c{};
-                    if (warped)
+                    // nothing to wrap round: the whole row reads the picture's left end
+                    const core::sample::pixel q =
+                        core::sample::bilinear(d1v, f.to_px_x(-1.0 / core::XY_PER_FRAME_UNIT),
+                                               f.to_px_y(v_wrapped / core::XY_PER_FRAME_UNIT), core::sample::wrap::none);
+                    for (int x = 0; x < w; ++x)
                     {
-                        const double u = core::damage::floored_mod(xx + row_shift + 0.2 * ff_mask + 1.0, h_wrap) - 1.0;
-                        const core::sample::pixel q = core::sample::bilinear(
-                            d1v, f.to_px_x(u / core::XY_PER_FRAME_UNIT), f.to_px_y(v_wrapped / core::XY_PER_FRAME_UNIT),
-                            core::sample::wrap::none);
-                        std::copy_n(q.begin(), 3, c.begin());
+                        std::copy_n(q.begin(), 3, c + (static_cast<std::ptrdiff_t>(x) * 3));
                     }
-                    else
+                }
+                else if (warped)
+                {
+                    std::fill_n(c, static_cast<std::ptrdiff_t>(w) * 3, 0.0f);
+                    // between two rows of the source, slid sideways and wrapped every h_wrap
+                    const double from_y = f.to_px_y(v_wrapped / core::XY_PER_FRAME_UNIT) - 0.5;
+                    const double y0 = std::floor(from_y);
+                    const double slide = row_shift + (0.2 * ff_mask) + 1.0;
+                    const auto wraps = [&](int i) { return std::floor((x_first + (x_step * i) + slide) / h_wrap); };
+                    for (int begin = 0; begin < w;)
                     {
-                        std::copy_n(d1v.at(x, y), 3, c.begin());
+                        // the pixels in the same wrap as this one
+                        const double k = wraps(begin);
+                        int end = begin + 1;
+                        for (int next = w; end < next;)
+                        {
+                            const int mid = end + ((next - end) / 2);
+                            const bool same = wraps(mid) == k;
+                            end = same ? mid + 1 : end;
+                            next = same ? next : mid;
+                        }
+                        const double shift_px = ((k * h_wrap) + 1.0 - slide) * xy_px;
+                        for (int l = 0; l < 2; ++l)
+                        {
+                            const double line = y0 + l;
+                            const auto share = static_cast<float>(l == 0 ? 1.0 - (from_y - y0) : from_y - y0);
+                            if (line >= b.y0 && line < b.y1 && share > 0.0f)
+                            {
+                                add_shifted(d1v.at(b.x0, static_cast<int>(line)), w, shift_px, share, c, begin, end);
+                            }
+                        }
+                        begin = end;
                     }
-                    double add = border.amount * core::damage::in_dash(border_dashes, xx) +
-                                 ff_mask * core::damage::in_dash(ff_dashes, xx) +
-                                 tape.amount * core::damage::in_dash(tape_dashes, xx);
+                }
+                else
+                {
+                    std::copy_n(d1v.at(b.x0, y), static_cast<std::ptrdiff_t>(w) * 3, c);
+                }
 
-                    if (interference != 0.0)
+                std::fill_n(add, w, 0.0f);
+                core::damage::add_dashes(core::damage::dropout_row(border, v_wrapped), border.amount, x_first, x_step,
+                                         add, w);
+                if (ff_mask != 0.0)
+                {
+                    core::damage::add_dashes(core::damage::dropout_row(ff_dropouts, yy), ff_mask, x_first, x_step, add,
+                                             w);
+                }
+                core::damage::add_dashes(core::damage::dropout_row(tape, yy), tape.amount, x_first, x_step, add, w);
+                if (interference != 0.0)
+                {
+                    const double vv = yy * ndots_y + dots_shift_y;
+                    const std::int64_t row = std::llround(std::floor(vv));
+                    const double jit =
+                        jitter *
+                        core::noise::signed_unit(core::noise::combine(int_seed, static_cast<std::uint32_t>(row)));
+                    const double half_row = 0.5 * static_cast<double>(row);
+                    const auto strength =
+                        static_cast<float>(interference * core::color::nsin(vv - std::floor(vv) - 0.25));
+                    for (int x = 0; x < w; ++x)
                     {
-                        const double jit =
-                            jitter *
-                            core::noise::signed_unit(core::noise::combine(int_seed, static_cast<std::uint32_t>(row)));
-                        const double uu = xx * ndots_x + dots_shift_x + jit;
-                        const double vv = yy * ndots_y + dots_shift_y;
-                        const double dot = core::color::nsin(uu - std::floor(uu) - 0.25) *
-                                           core::color::nsin(vv - std::floor(vv) - 0.25);
-                        const double phase = carrier * (std::floor(uu) + 0.5 * static_cast<double>(row));
-                        add += interference * std::sin(TAU * (phase - std::floor(phase))) * dot;
+                        const double uu = ((x_first + (x_step * x)) * ndots_x) + dots_shift_x + jit;
+                        const double dot = std::floor(uu);
+                        const float across = 0.5f + (0.5f * core::fastmath::sin_turns(uu - dot - 0.25));
+                        add[x] += strength * across * core::fastmath::sin_turns(carrier * (dot + half_row));
                     }
+                }
+                for (int x = 0; x < w; ++x)
+                {
+                    c[x * 3] += add[x];
+                    c[(x * 3) + 1] += add[x];
+                    c[(x * 3) + 2] += add[x];
+                }
+                if (static_amp != 0.0)
+                {
+                    const auto cut = static_cast<float>(static_threshold);
+                    const auto gain = static_cast<float>(static_amp / density);
                     for (int ch = 0; ch < 3; ++ch)
                     {
-                        c[ch] += add;
-                    }
-                    if (static_amp != 0.0)
-                    {
-                        for (int ch = 0; ch < 3; ++ch)
+                        if (ch == 0 || !mono)
                         {
-                            const double n =
-                                2.0 * STATIC_SPREAD *
-                                (core::noise::value_2d(core::noise::seed_bits(static_seed + (mono ? 0 : 0.01 * ch)),
-                                                       xx * static_freq, yy * static_freq) -
-                                 0.5);
-                            const double s0 = n < static_threshold && n > -static_threshold ? 0.0 : n;
-                            c[ch] += std::clamp(s0 * static_amp / density, -1.0, 1.0);
+                            cache.fbm_2d(static_seeds[ch], x_first * static_freq, x_step * static_freq,
+                                         yy * static_freq, 1, spare, w);
+                        }
+                        for (int x = 0; x < w; ++x)
+                        {
+                            const float n = 2.0f * static_cast<float>(STATIC_SPREAD) * (spare[x] - 0.5f);
+                            const float s0 = n < cut && n > -cut ? 0.0f : n;
+                            c[(x * 3) + ch] += std::clamp(s0 * gain, -1.0f, 1.0f);
                         }
                     }
+                }
 
-                    // color stripes, scan lines: dissolve(darks, lights, lines) on 2x the color
-                    const double ry = xx * color_sin + yy * color_cos;
-                    core::color::rgb rgb{};
+                // color stripes, scan lines: dissolve(darks, lights, lines) on 2x the color
+                const double ry_first = ((x_first * color_sin) + (yy * color_cos)) * color_frequency;
+                const double ry_step = x_step * color_sin * color_frequency;
+                const auto stripe = static_cast<float>(stripes);
+                for (int ch = 0; ch < 3; ++ch)
+                {
+                    const double shift = roll + (mono ? 0.0 : ch / 3.0);
+                    for (int x = 0; x < w; ++x)
+                    {
+                        const float wave = core::fastmath::sin_turns(ry_first + (ry_step * x) - shift);
+                        const float cl = ((0.5f + (0.5f * wave)) * stripe) - ((stripe - 1.0f) * 0.5f);
+                        c[(x * 3) + ch] = contrast(c[(x * 3) + ch], cl);
+                    }
+                }
+                if (hue != 0.0f)
+                {
+                    for (int x = 0; x < w * 3; x += 3)
+                    {
+                        const core::color::rgb shifted =
+                            core::color::hue_shift_preserve_luma({c[x], c[x + 1], c[x + 2]}, hue);
+                        std::ranges::copy(shifted, c + x);
+                    }
+                }
+                std::fill_n(keep, w, 1.0f);
+                if (vignette != 0.0)
+                {
+                    core::damage::vignette_row(frame_seed, f, b.x0, y, x_first, x_step, yy, v.scalar(p::vignette_radius),
+                                               v.scalar(p::vignette_rel_height), v.scalar(p::vignette_edge_softness),
+                                               keep, w);
+                    const auto amount = static_cast<float>(vignette);
+                    for (int x = 0; x < w; ++x)
+                    {
+                        keep[x] = 1.0f + ((keep[x] - 1.0f) * amount);
+                    }
+                }
+                float* d = out.at(b.x0, y);
+                const auto bar_f = static_cast<float>(bar);
+                const auto lines_f = static_cast<float>(lines);
+                for (int x = 0; x < w; ++x)
+                {
+                    const core::color::rgb rgb =
+                        core::color::sat_scale({c[x * 3], c[(x * 3) + 1], c[(x * 3) + 2]}, saturation);
                     for (int ch = 0; ch < 3; ++ch)
                     {
-                        const double shift = roll + (mono ? 0.0 : ch / 3.0);
-                        const double cl =
-                            core::color::nsin(ry * color_frequency - shift) * stripes - (stripes - 1.0) * 0.5;
-                        const double i2 = c[ch] * 2.0;
-                        rgb[ch] = core::color::dissolve(static_cast<float>(std::max(0.0, i2 - 1.0)),
-                                                        static_cast<float>(std::min(1.0, i2)), static_cast<float>(cl));
+                        const float level =
+                            core::color::scale_lights_offset_darks(rgb[ch], lights[ch], darks[ch]) + bar_f;
+                        d[(x * 3) + ch] = contrast(level, lines_f) * keep[x];
                     }
-                    if (hue != 0.0f)
-                    {
-                        rgb = core::color::hue_shift_preserve_luma(rgb, hue);
-                    }
-                    rgb = core::color::sat_scale(rgb, saturation);
-                    const double keep =
-                        vignette != 0.0
-                            ? 1.0 + (core::damage::vignette_keep(xx, yy, v.scalar(p::vignette_radius),
-                                                                 v.scalar(p::vignette_rel_height),
-                                                                 v.scalar(p::vignette_edge_softness),
-                                                                 core::damage::pixel_static(frame_seed, f, x, y)) -
-                                     1.0) *
-                                        vignette
-                            : 1.0;
-                    for (int ch = 0; ch < 3; ++ch)
-                    {
-                        const double i2 =
-                            2.0 * (core::color::scale_lights_offset_darks(rgb[ch], lights[ch], darks[ch]) + bar);
-                        c[ch] =
-                            core::color::dissolve(static_cast<float>(std::max(0.0, i2 - 1.0)),
-                                                  static_cast<float>(std::min(1.0, i2)), static_cast<float>(lines)) *
-                            keep;
-                    }
+                }
 
-                    if (turn_off > 0.0)
+                for (int x = 0; turn_off > 0.0 && x < w; ++x)
+                {
+                    const double xx = x_first + (x_step * x);
+                    // blur warp of a white frame from xy * zoom_from to xy * zoom_to: the share of that
+                    // path still inside the frame
+                    const double kmax =
+                        std::min(xx != 0.0 ? 1.0 / std::abs(xx) : 1e30, yy != 0.0 ? aspect / std::abs(yy) : 1e30);
+                    const double white = zoom_to > zoom_from
+                                             ? std::clamp((kmax - zoom_from) / (zoom_to - zoom_from), 0.0, 1.0)
+                                             : (kmax >= zoom_from ? 1.0 : 0.0);
+                    // turn off: a soft ellipse with a horizontal streak
+                    double flare = 0.0;
+                    if (flare_scale > 0.0)
                     {
-                        // blur warp of a white frame from xy * zoom_from to xy * zoom_to: the share of that
-                        // path still inside the frame
-                        const double kmax =
-                            std::min(xx != 0.0 ? 1.0 / std::abs(xx) : 1e30, yy != 0.0 ? aspect / std::abs(yy) : 1e30);
-                        const double white = zoom_to > zoom_from
-                                                 ? std::clamp((kmax - zoom_from) / (zoom_to - zoom_from), 0.0, 1.0)
-                                                 : (kmax >= zoom_from ? 1.0 : 0.0);
-                        // turn off: a soft ellipse with a horizontal streak
-                        double flare = 0.0;
-                        if (flare_scale > 0.0)
-                        {
-                            const double fx = xx / flare_scale;
-                            const double fy = yy / (0.4 * flare_scale);
-                            constexpr double STREAK_THICKNESS = 0.05 * 2.0;
-                            flare =
-                                flare_brightness * (std::exp(-4.0 * (fx * fx + fy * fy)) +
+                        const double fx = xx / flare_scale;
+                        const double fy = yy / (0.4 * flare_scale);
+                        constexpr double STREAK_THICKNESS = 0.05 * 2.0;
+                        flare = flare_brightness * (std::exp(-4.0 * (fx * fx + fy * fy)) +
                                                     0.5 * std::exp(-(fy * fy) / (STREAK_THICKNESS * STREAK_THICKNESS)) *
                                                         std::max(0.0, 1.0 - std::abs(fx)));
-                        }
-                        const auto w = static_cast<float>(white);
-                        const auto fl = static_cast<float>(flare);
-                        c.fill(fade * core::color::screen_super(w, fl));
                     }
-                    float* d = out.at(x, y);
-                    std::ranges::transform(c, d, [](double value) { return static_cast<float>(value); });
+                    const auto from_white = static_cast<float>(white);
+                    const auto from_flare = static_cast<float>(flare);
+                    std::fill_n(d + (static_cast<std::ptrdiff_t>(x) * 3), 3,
+                                fade * core::color::screen_super(from_white, from_flare));
                 }
             }
         });
 
         const double fish_eye = v.scalar(p::fish_eye);
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!src.bounds.contains(x, y))
+        const core::rect in = core::rows::clear_outside(dst, b);
+        core::rows::each(in, [&](int y) {
+            const float* s = src.at(in.x0, y);
+            const float* c = out.at(in.x0, y);
+            float* d = dst.at(in.x0, y);
+            const double yy = to_yy(y + 0.5);
+            for (int x = 0; x < in.width(); ++x)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
+                const float a = s[(x * 4) + 3];
+                std::array<float, 3> px{c[x * 3], c[(x * 3) + 1], c[(x * 3) + 2]};
+                if (fish_eye != 0.0)
+                {
+                    const double xx = to_xx(in.x0 + x + 0.5);
+                    const double m = xx * xx + yy * yy;
+                    const double k = (1.0 + m * fish_eye) / (1.0 + std::max(0.0, fish_eye));
+                    const core::sample::pixel q =
+                        core::sample::bilinear(out, f.to_px_x(xx * k / core::XY_PER_FRAME_UNIT),
+                                               f.to_px_y(yy * k / core::XY_PER_FRAME_UNIT), core::sample::wrap::none);
+                    std::copy_n(q.begin(), 3, px.begin());
+                }
+                for (int ch = 0; ch < 3; ++ch)
+                {
+                    d[(x * 4) + ch] = px[ch] * a;
+                }
+                d[(x * 4) + 3] = a;
             }
-            const float a = src.at(x, y)[3];
-            std::array<float, 3> c{};
-            if (fish_eye != 0.0)
-            {
-                const double xx = to_xx(x + 0.5);
-                const double yy = to_yy(y + 0.5);
-                const double m = xx * xx + yy * yy;
-                const double k = (1.0 + m * fish_eye) / (1.0 + std::max(0.0, fish_eye));
-                const core::sample::pixel q =
-                    core::sample::bilinear(out, f.to_px_x(xx * k / core::XY_PER_FRAME_UNIT),
-                                           f.to_px_y(yy * k / core::XY_PER_FRAME_UNIT), core::sample::wrap::none);
-                std::copy_n(q.begin(), 3, c.begin());
-            }
-            else
-            {
-                std::copy_n(out.at(x, y), 3, c.begin());
-            }
-            std::ranges::transform(c, d, [a](float value) { return value * a; });
-            d[3] = a;
         });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),

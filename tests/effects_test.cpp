@@ -2363,9 +2363,9 @@ namespace functional_fx_suite::tests::effects_test
         args.src = src.view();
         args.dst = out.view();
         args.frame_at = [&](int offset) { return offset == -2 ? core::buffer::copy_of(past.view()) : core::buffer{}; };
-        const std::array<double, W> asked{nan, inf, -inf, 0.4};
+        const std::array<float, W> asked{nan_f, inf_f, -inf_f, 0.4f};
         core::retime::render_shifts(args, core::retime::span{.lo = -2, .hi = 1},
-                                    [&](int x, int) { return asked[static_cast<std::size_t>(x)]; });
+                                    [&](int, float* shifts) { std::ranges::copy(asked, shifts); });
         const auto red = [&](int x) { return out.view().at(x, 0)[0]; };
         check(red(0) == 0.25f && red(1) == 0.25f && red(2) == 0.25f && red(3) == 0.5f,
               "retime shifts that are NaN or infinite read span.lo, also in fast-math builds");

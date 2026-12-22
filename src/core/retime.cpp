@@ -1,8 +1,10 @@
 #include "core/retime.hpp"
-#include "core/finite.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 namespace functional_fx_suite::core::retime
 {
@@ -17,16 +19,9 @@ namespace functional_fx_suite::core::retime
         const buffer fetched = offset != 0 ? args.frame_at(offset) : buffer{};
         const image& from = offset != 0 ? fetched.view() : args.src;
         const image& dst = args.dst;
-        parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (from.data != nullptr && from.bounds.contains(x, y))
-            {
-                std::copy_n(from.at(x, y), 4, d);
-            }
-            else
-            {
-                std::fill_n(d, 4, 0.0f);
-            }
+        const rect in = rows::clear_outside(dst, from.data != nullptr ? from.bounds : rect{});
+        rows::each(in, [&](int y) {
+            std::copy_n(from.at(in.x0, y), static_cast<std::size_t>(in.width()) * 4, dst.at(in.x0, y));
         });
 
         mask::apply(args, mask_use, blur_mask, invert_mask);
@@ -55,64 +50,118 @@ namespace functional_fx_suite::core::retime
         return out;
     }
 
-    double span::weight(double shift, int n) const
+    // clamps a row of shifts, so rounding can't step outside the frames the host was asked for, and rounds them unless
+    // the span interpolates. NaN would index anywhere; reading the exponents as integers catches it (and infinities) in
+    // fast-math builds too, which assume neither exists.
+    static void settle(const span& s, float* shifts, int n)
     {
-        if (!interp)
+        const auto lo = static_cast<float>(s.lo);
+        const auto hi = static_cast<float>(s.hi);
+        const bool interp = s.interp;
+        std::uint32_t fallback = 0;
+        std::memcpy(&fallback, &lo, sizeof(fallback));
+        for (int i = 0; i < n; ++i)
         {
-            return n == std::round(shift) ? 1.0 : 0.0;
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, shifts + i, sizeof(bits));
+            constexpr std::uint32_t EXPONENT = 0x7f800000U;
+            bits = (bits & EXPONENT) == EXPONENT ? fallback : bits;
+            float t = 0.0f;
+            std::memcpy(&t, &bits, sizeof(t));
+            t = std::clamp(t, lo, hi);
+            // half away from zero, as std::round
+            const float whole = t < 0.0f ? -std::floor(0.5f - t) : std::floor(t + 0.5f);
+            shifts[i] = interp ? t : whole;
         }
-        const double k = std::floor(shift);
-        const double t = shift - k;
-        return n == k ? 1.0 - t : n == k + 1.0 ? t : 0.0;
     }
 
-    void render_shifts(const render_args& args, const span& s, const std::function<double(int, int)>& shift)
+    void render_shifts(const render_args& args, const span& s, const std::function<void(int y, float* out)>& shifts)
     {
         const image& dst = args.dst;
-        const auto width = static_cast<std::size_t>(dst.bounds.width());
-        const auto index = [&](int x, int y) {
-            return static_cast<std::size_t>(y - dst.bounds.y0) * width + static_cast<std::size_t>(x - dst.bounds.x0);
-        };
-        std::vector<double> shifts(width * static_cast<std::size_t>(dst.bounds.height()));
-        parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            // clamped so rounding can't step outside the frames the host was asked for; NaN would index anywhere, and
-            // core::finite, unlike std::isfinite, still catches it in fast-math builds
-            const double t = shift(x, y);
-            shifts[index(x, y)] = finite(t) ? std::clamp(t, s.lo, s.hi) : s.lo;
-            std::fill_n(dst.at(x, y), 4, 0.0f);
-        });
-
-        std::vector<char> used(static_cast<std::size_t>(s.last() - s.first() + 1));
-        for (const double t : shifts)
+        const rect& b = dst.bounds;
+        if (b.empty())
         {
-            const int k = static_cast<int>(s.interp ? std::floor(t) : std::round(t));
-            used[static_cast<std::size_t>(k - s.first())] = 1;
-            if (s.interp && t > k)
-            {
-                used[static_cast<std::size_t>(k + 1 - s.first())] = 1;
-            }
+            return;
         }
-        for (int n = s.first(); n <= s.last(); ++n)
+        const int w = b.width();
+        const buffer at = buffer::uninitialized(b, 1);
+        const int first = s.first();
+        const auto frames = static_cast<std::size_t>(s.last() - first + 1);
+        // the frames each row reads
+        std::vector<char> reads(frames * static_cast<std::size_t>(b.height()));
+        parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            for (int y = y_begin; y < y_end; ++y)
+            {
+                float* t = at.view().at(b.x0, y);
+                shifts(y, t);
+                settle(s, t, w);
+                char* used = reads.data() + (static_cast<std::size_t>(y - b.y0) * frames);
+                for (int x = 0; x < w; ++x)
+                {
+                    const auto k = static_cast<int>(std::floor(t[x]));
+                    used[k - first] = 1;
+                    if (t[x] > static_cast<float>(k))
+                    {
+                        used[k + 1 - first] = 1;
+                    }
+                }
+                std::fill_n(dst.at(b.x0, y), static_cast<std::ptrdiff_t>(w) * 4, 0.0f);
+            }
+        });
+        for (std::size_t k = 0; k < frames; ++k)
         {
-            if (used[static_cast<std::size_t>(n - s.first())] == 0)
+            const auto wanted = [&](int y) {
+                return reads[(static_cast<std::size_t>(y - b.y0) * frames) + k] != 0;
+            };
+            int y0 = b.y0;
+            int y1 = b.y1;
+            for (; y0 < y1 && !wanted(y0); ++y0)
+            {
+            }
+            for (; y1 > y0 && !wanted(y1 - 1); --y1)
+            {
+            }
+            if (y0 == y1)
             {
                 continue;
             }
+            const int n = first + static_cast<int>(k);
             const buffer fetched = n == 0 ? buffer{} : args.frame_at(n);
             const image& img = n == 0 ? args.src : fetched.view();
             if (img.data == nullptr)
             {
                 continue;
             }
-            parallel::for_pixels(dst.bounds, [&](int x, int y) {
-                const auto w = static_cast<float>(s.weight(shifts[index(x, y)], n));
-                if (w > 0.0f && img.bounds.contains(x, y))
+            const rect in = rect{b.x0, y0, b.x1, y1}.intersected(img.bounds);
+            rows::each(in, [&](int y) {
+                if (!wanted(y))
                 {
-                    const float* p = img.at(x, y);
-                    float* d = dst.at(x, y);
-                    for (int c = 0; c < 4; ++c)
+                    return;
+                }
+                const float* t = at.view().at(in.x0, y);
+                const float* p = img.at(in.x0, y);
+                float* d = dst.at(in.x0, y);
+                const auto frame = static_cast<float>(n);
+                // most stretches of a row read a few of the frames only
+                constexpr int BLOCK = 32;
+                for (int x0 = 0; x0 < in.width(); x0 += BLOCK)
+                {
+                    const int x1 = std::min(x0 + BLOCK, in.width());
+                    float nearest = 1.0f;
+                    for (int x = x0; x < x1; ++x)
                     {
-                        d[c] += w * p[c];
+                        nearest = std::min(nearest, std::abs(t[x] - frame));
+                    }
+                    if (nearest >= 1.0f)
+                    {
+                        continue;
+                    }
+                    for (int x = x0; x < x1; ++x)
+                    {
+                        // the two frames around a shift share it; a whole one is a single frame
+                        const float share = std::max(0.0f, 1.0f - std::abs(t[x] - frame));
+                        const std::ptrdiff_t i = static_cast<std::ptrdiff_t>(x) * 4;
+                        simd::store4(d + i, simd::load4(d + i) + (simd::load4(p + i) * share));
                     }
                 }
             });
