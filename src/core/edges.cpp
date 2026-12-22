@@ -1,6 +1,8 @@
 #include "core/edges.hpp"
 #include "core/blur.hpp"
+#include "core/fastmath.hpp"
 #include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -8,12 +10,20 @@ namespace functional_fx_suite::core::edges
 {
     buffer straight_rgb(const image& src)
     {
-        buffer out(src.bounds, 3);
-        const image& o = out.view();
-        parallel::for_pixels(o.bounds, [&](int x, int y) {
-            const float* s = src.at(x, y);
-            const float inv = s[3] > 0.0f ? 1.0f / s[3] : 0.0f;
-            std::transform(s, s + 3, o.at(x, y), [inv](float c) { return c * inv; });
+        const rect& b = src.bounds;
+        buffer out = buffer::uninitialized(b, 3);
+        rows::each(b, [&](int y) {
+            const float* s = src.at(b.x0, y);
+            float* o = out.view().at(b.x0, y);
+            for (int x = 0; x < b.width(); ++x)
+            {
+                const float a = s[(x * 4) + 3];
+                const float inv = a > 0.0f ? 1.0f / a : 0.0f;
+                for (int c = 0; c < 3; ++c)
+                {
+                    o[(x * 3) + c] = s[(x * 4) + c] * inv;
+                }
+            }
         });
         return out;
     }
@@ -45,18 +55,51 @@ namespace functional_fx_suite::core::edges
         return {right - left == 1 ? 2.0f * gx : gx, below - above == 1 ? 2.0f * gy : gy};
     }
 
-    buffer magnitude(const image& img)
+    template <int CHANNELS> static void magnitude_of(const image& img, const image& out)
     {
-        buffer out(img.bounds, img.channels);
-        const image& o = out.view();
-        parallel::for_pixels(o.bounds, [&](int x, int y) {
-            float* d = o.at(x, y);
-            for (int c = 0; c < img.channels; ++c)
+        const rect& b = img.bounds;
+        const int n = b.width();
+        parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            const memory::scratch<float> grad(static_cast<std::size_t>(n) * 2);
+            float* gx = grad.data();
+            float* gy = gx + n;
+            for (int y = y_begin; y < y_end; ++y)
             {
-                const auto [gx, gy] = gradient(img, x, y, c);
-                d[c] = std::sqrt(gx * gx + gy * gy);
+                for (int c = 0; c < CHANNELS; ++c)
+                {
+                    gradient_row<CHANNELS>(img, y, c, gx, gy);
+                    float* d = out.at(b.x0, y) + c;
+                    for (int x = 0; x < n; ++x)
+                    {
+                        d[x * CHANNELS] = fastmath::hypot(gx[x], gy[x]);
+                    }
+                }
             }
         });
+    }
+
+    buffer magnitude(const image& img)
+    {
+        buffer out = buffer::uninitialized(img.bounds, img.channels);
+        if (img.bounds.empty())
+        {
+            return out;
+        }
+        switch (img.channels)
+        {
+        case 1:
+            magnitude_of<1>(img, out.view());
+            break;
+        case 2:
+            magnitude_of<2>(img, out.view());
+            break;
+        case 3:
+            magnitude_of<3>(img, out.view());
+            break;
+        default:
+            magnitude_of<4>(img, out.view());
+            break;
+        }
         return out;
     }
 } // namespace functional_fx_suite::core::edges

@@ -1,7 +1,7 @@
 #include "effects/glowrings.hpp"
 #include "core/glow.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 
@@ -105,12 +105,12 @@ namespace functional_fx_suite::effects::glowrings
         const core::buffer inner = core::buffer::copy_of(pic.view());
         core::glow::blur_channels(ring.view(), outer_x, outer_y, gain, core::blur::edge::transparent);
         core::glow::blur_channels(inner.view(), inner_x, inner_y, gain, core::blur::edge::transparent);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            float* r = ring.view().at(x, y);
-            const float* i = inner.view().at(x, y);
-            for (int c = 0; c < 3; ++c)
+        core::rows::each(b, [&](int y) {
+            float* r = ring.view().at(b.x0, y);
+            const float* i = inner.view().at(b.x0, y);
+            for (int x = 0; x < b.width() * 4; ++x)
             {
-                r[c] = std::max(0.0f, r[c] - i[c]);
+                r[x] = std::max(0.0f, r[x] - i[x]);
             }
         });
 

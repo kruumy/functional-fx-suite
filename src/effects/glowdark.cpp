@@ -2,7 +2,7 @@
 #include "core/color.hpp"
 #include "core/glow.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 
@@ -70,15 +70,22 @@ namespace functional_fx_suite::effects::glowdark
         const auto th = v.scalar_f(p::threshold);
 
         // how far below the threshold each channel is, 0..1; the matte lifts what it excludes out of the darks
-        core::buffer blacks(b, 4);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const float* c = s.view().at(x, y);
-            float* d = blacks.view().at(x, y);
-            for (int k = 0; k < 3; ++k)
+        const core::buffer blacks = core::buffer::uninitialized(b, 4);
+        const float inv_th = th > 0.0f ? 1.0f / th : 0.0f;
+        core::rows::each(b, [&](int y) {
+            const float* c = s.view().at(b.x0, y);
+            float* d = blacks.view().at(b.x0, y);
+            // a matte from mask::build covers the source
+            const float* keep = m != nullptr ? m->at(b.x0, y) : nullptr;
+            for (int x = 0; x < b.width(); ++x)
             {
-                const float keep = m != nullptr && m->bounds.contains(x, y) ? m->at(x, y)[k] : 1.0f;
-                const float lifted = core::color::screen_super(c[k], 1.0f - keep);
-                d[k] = th > 0.0f ? std::max(0.0f, th - lifted) / th : 0.0f;
+                for (int k = 0; k < 3; ++k)
+                {
+                    const float lifted =
+                        core::color::screen_super(c[(x * 4) + k], keep != nullptr ? 1.0f - keep[(x * 3) + k] : 0.0f);
+                    d[(x * 4) + k] = std::max(0.0f, th - lifted) * inv_th;
+                }
+                d[(x * 4) + 3] = 0.0f;
             }
         });
         const bool show = v.choice(p::show) == 1;
@@ -87,9 +94,10 @@ namespace functional_fx_suite::effects::glowdark
         core::buffer spread;
         if (!show)
         {
-            spread = core::buffer::copy_of(blacks.view());
+            spread = core::buffer::uninitialized(b, 4);
             const double px = core::blur::amount_px(v.scalar(p::glow_width), args.geometry);
-            core::blur::gaussian(spread.view(), px * v.scalar(p::width_x), px * v.scalar(p::width_y));
+            core::blur::gaussian(blacks.view(), spread.view(), px * v.scalar(p::width_x), px * v.scalar(p::width_y),
+                                 core::blur::edge::transparent, 3);
         }
         const float gain = 2.0f * v.scalar_f(p::darkness);
         const auto saturation = v.scalar_f(p::glow_saturation);
@@ -101,41 +109,53 @@ namespace functional_fx_suite::effects::glowdark
         const auto under = v.scalar_f(p::glow_under_source);
         const core::image* bg = args.background;
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!b.contains(x, y))
+        const core::rect in = core::rows::clear_outside(dst, b);
+        if (show)
+        {
+            core::rows::each(in, [&](int y) {
+                const float* c = blacks.view().at(in.x0, y);
+                float* d = dst.at(in.x0, y);
+                for (int x = 0; x < in.width() * 4; x += 4)
+                {
+                    std::copy_n(c + x, 3, d + x);
+                    d[x + 3] = 1.0f;
+                }
+            });
+            return;
+        }
+        const float darkest = th * gain;
+        core::glow::each_row(atmosphere, in, args.geometry, [&](int y, const float* cloud) {
+            const float* sp = spread.view().at(in.x0, y);
+            const float* src = args.src.at(in.x0, y);
+            float* d = dst.at(in.x0, y);
+            for (int x = 0; x < in.width(); ++x)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
+                core::color::rgb dark = core::color::sat_scale({sp[0] * gain, sp[1] * gain, sp[2] * gain}, saturation);
+                if (atmosphere.amp != 0.0)
+                {
+                    for (float& c : dark)
+                    {
+                        c = std::clamp(cloud[x] * c, 0.0f, darkest);
+                    }
+                }
+                std::array<float, 4> back{};
+                if (bg != nullptr && bg->bounds.contains(in.x0 + x, y))
+                {
+                    const float* bp = bg->at(in.x0 + x, y);
+                    back = {bp[0] * bg_brightness, bp[1] * bg_brightness, bp[2] * bg_brightness, bp[3]};
+                }
+                const float a = src[3] * source_opacity;
+                for (int k = 0; k < 3; ++k)
+                {
+                    const float front = src[k] * source_opacity;
+                    const float over = front + back[k] * (1.0f - a);
+                    d[k] = over * (1.0f - dark[k]) + under * front * dark[k];
+                }
+                d[3] = a + back[3] * (1.0f - a);
+                sp += 4;
+                src += 4;
+                d += 4;
             }
-            if (show)
-            {
-                std::copy_n(blacks.view().at(x, y), 3, d);
-                d[3] = 1.0f;
-                return;
-            }
-            const float* sp = spread.view().at(x, y);
-            core::color::rgb dark = core::color::sat_scale({sp[0] * gain, sp[1] * gain, sp[2] * gain}, saturation);
-            if (atmosphere.amp != 0.0)
-            {
-                const float k = atmosphere.at(args.geometry.to_nx(x + 0.5), args.geometry.to_ny(y + 0.5));
-                std::ranges::for_each(dark, [&](float& c) { c = std::clamp(k * c, 0.0f, th * gain); });
-            }
-            const float* src = args.src.at(x, y);
-            std::array<float, 4> back{};
-            if (bg != nullptr && bg->bounds.contains(x, y))
-            {
-                const float* bp = bg->at(x, y);
-                back = {bp[0] * bg_brightness, bp[1] * bg_brightness, bp[2] * bg_brightness, bp[3]};
-            }
-            const float a = src[3] * source_opacity;
-            for (int k = 0; k < 3; ++k)
-            {
-                const float front = src[k] * source_opacity;
-                const float over = front + back[k] * (1.0f - a);
-                d[k] = over * (1.0f - dark[k]) + under * front * dark[k];
-            }
-            d[3] = a + back[3] * (1.0f - a);
         });
     }
 

@@ -2195,16 +2195,41 @@ namespace functional_fx_suite::tests::effects_test
         check(std::abs(defaults) > 1.0, "f_fog changes the clip at the defaults");
         check(defaults == run("f_fog", src.view(), none).sum_diff, "f_fog is repeatable");
 
-        // a fresh cache at Seed 0 (which matches the cache's starting seed) must still follow z like the uncached
-        // noise; a NaN "unset" marker let fast-math builds skip priming it, freezing the first octave in z
-        bool cached_matches = true;
-        core::noise::cached_fbm_3d fresh;
-        for (const double z : {0.25, 1.25, 2.75, 5.5, 3.1})
+        // the noise worked out for whole rows and batches is the one sampled a point at a time, whatever the direction
+        // and density of the samples
+        constexpr int SAMPLES = 300;
+        double noise_error = 0.0;
+        core::noise::row_noise rows;
+        for (const double step : {0.013, -0.21, 0.0, 7.3})
         {
-            const double want = core::noise::fbm_3d(0, 0.3, 0.7, z, 4, 0.5);
-            cached_matches = cached_matches && std::abs(fresh.at(0, 0.3, 0.7, z, 4, 0.5) - want) < 1e-12;
+            for (const double z : {0.25, -1.25, 5.5})
+            {
+                std::vector<double> xs(SAMPLES);
+                std::vector<double> ys(SAMPLES);
+                std::vector<double> zs(SAMPLES, z);
+                std::vector<float> row_2d(SAMPLES);
+                std::vector<float> row_3d(SAMPLES);
+                std::vector<float> many(SAMPLES);
+                std::vector<float> many_z(SAMPLES);
+                for (int i = 0; i < SAMPLES; ++i)
+                {
+                    xs[static_cast<std::size_t>(i)] = -1.7 + (step * i);
+                    ys[static_cast<std::size_t>(i)] = 0.7 - (0.31 * i);
+                }
+                rows.fbm_2d(9, -1.7, step, z, 4, row_2d.data(), SAMPLES);
+                rows.fbm_3d(0, -1.7, step, 0.7, z, 4, 0.6, row_3d.data(), SAMPLES);
+                core::noise::fbm_3d_many(0, xs.data(), ys.data(), nullptr, z, 4, 0.5, many.data(), SAMPLES);
+                core::noise::fbm_3d_many(0, xs.data(), ys.data(), zs.data(), 0.0, 4, 0.5, many_z.data(), SAMPLES);
+                for (std::size_t i = 0; i < SAMPLES; ++i)
+                {
+                    const double want = core::noise::fbm_3d(0, xs[i], ys[i], z, 4, 0.5);
+                    noise_error = std::max({noise_error, std::abs(row_2d[i] - core::noise::fbm_2d(9, xs[i], z, 4)),
+                                            std::abs(row_3d[i] - core::noise::fbm_3d(0, xs[i], 0.7, z, 4, 0.6)),
+                                            std::abs(many[i] - want), std::abs(many_z[i] - want)});
+                }
+            }
         }
-        check(cached_matches, "cached_fbm_3d matches fbm_3d at Seed 0 from a fresh cache");
+        check(noise_error < 2e-6, "row and batch noise match the pointwise one");
     }
 
     static void shake_depths()

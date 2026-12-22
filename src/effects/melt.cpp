@@ -1,8 +1,10 @@
 #include "effects/melt.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/mask.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -83,53 +85,115 @@ namespace functional_fx_suite::effects::melt
         const std::uint32_t seed = core::noise::seed_bits(v.scalar(p::seed));
         const std::uint32_t phase_seed = core::noise::hash(seed);
 
-        // the pixel holding (px, py), edges stretched so drips never pull in empty space
-        const auto at = [&](double px, double py) {
-            constexpr double LIMIT = 1e8;
-            const auto x = static_cast<int>(std::floor(std::clamp(px, -LIMIT, LIMIT)));
-            const auto y = static_cast<int>(std::floor(std::clamp(py, -LIMIT, LIMIT)));
-            return src.at(std::clamp(x, b.x0, b.x1 - 1), std::clamp(y, b.y0, b.y1 - 1));
-        };
-        const auto luma = [](const float* px) { return core::color::luma(px[0], px[1], px[2]); };
-
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!b.contains(x, y))
+        const int sw = b.width();
+        const int sh = b.height();
+        const core::rect in = core::rows::clear_outside(dst, b);
+        const int w = in.width();
+        // what drips are picked by, where the largest wins
+        const core::buffer lumas = core::buffer::uninitialized(b, 1);
+        const float sign = kind == mode::darkest ? -1.0f : 1.0f;
+        core::rows::each(b, [&](int y) {
+            const float* s = src.at(b.x0, y);
+            float* l = lumas.view().at(b.x0, y);
+            for (int x = 0; x < sw; ++x)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
+                l[x] = sign * core::color::luma(s[x * 4], s[(x * 4) + 1], s[(x * 4) + 2]);
             }
-            const double qx = x + 0.5;
-            const double qy = y + 0.5;
-            const double u = (((qx - g.cx) * across[0]) + ((qy - g.cy) * across[1])) / drip_px;
-            const double along = ((qx - g.cx) * down[0]) + ((qy - g.cy) * down[1]);
-            // every drip is a strip of the frame with its own length, which drifts as the noise flows
-            const double drip = core::noise::fbm_2d(seed, u, z, detail);
-            const double weight = std::clamp(1.0 + (luma_weight * ((2.0 * luma(src.at(x, y))) - 1.0)), 0.0, 2.0);
-            const double len = amount * (1.0 - variation + (variation * drip)) * weight;
-            // a drip sways as far as it runs, so short drips and Amount 0 stay put
-            const double sway =
-                (amount > 0.0 ? wobble * len / amount : 0.0) *
-                std::sin(2.0 * std::numbers::pi * ((waves * along) + core::noise::value_2d(phase_seed, u, z)));
-            const auto sample = [&](double t) {
-                return at(qx - (len * t * down[0]) + (sway * t * across[0]),
-                          qy - (len * t * down[1]) + (sway * t * across[1]));
-            };
-            if (kind == mode::shift)
+        });
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            core::noise::row_noise cache;
+            const core::memory::scratch<float> work(static_cast<std::size_t>(w) * 4);
+            float* drip = work.data();
+            float* phase = drip + w;
+            float* far_x = phase + w;
+            float* far_y = far_x + w;
+            const auto weight = static_cast<float>(luma_weight);
+            const auto vary = static_cast<float>(variation);
+            const auto longest = static_cast<float>(amount);
+            const auto sway_per_px = static_cast<float>(amount > 0.0 ? wobble / amount : 0.0);
+            const std::array<float, 2> dn{static_cast<float>(down[0]), static_cast<float>(down[1])};
+            const std::array<float, 2> ac{static_cast<float>(across[0]), static_cast<float>(across[1])};
+            const float* plane = lumas.view().data;
+            const auto last_x = static_cast<float>(sw - 1);
+            const auto last_y = static_cast<float>(sh - 1);
+            for (int y = y_begin; y < y_end; ++y)
             {
-                std::copy_n(sample(1.0), 4, d);
-                return;
+                const double qx = in.x0 + 0.5 - g.cx;
+                const double qy = y + 0.5 - g.cy;
+                const double u = ((qx * across[0]) + (qy * across[1])) / drip_px;
+                const double along = (qx * down[0]) + (qy * down[1]);
+                // every drip is a strip of the frame with its own length, which drifts as the noise flows
+                cache.fbm_2d(seed, u, across[0] / drip_px, z, detail, drip, w);
+                cache.fbm_2d(phase_seed, u, across[0] / drip_px, z, 1, phase, w);
+                const float* own = lumas.view().at(in.x0, y);
+                // where each drip ends, relative to its pixel; samples up the drip lie on the line between
+                for (int x = 0; x < w; ++x)
+                {
+                    const float heavy = std::clamp(1.0f + (weight * ((2.0f * sign * own[x]) - 1.0f)), 0.0f, 2.0f);
+                    const float len = longest * (1.0f - vary + (vary * drip[x])) * heavy;
+                    // a drip sways as far as it runs, so short drips and Amount 0 stay put
+                    const float sway =
+                        sway_per_px * len *
+                        core::fastmath::sin_turns((waves * (along + (down[0] * x))) + static_cast<double>(phase[x]));
+                    far_x[x] = (sway * ac[0]) - (len * dn[0]);
+                    far_y[x] = (sway * ac[1]) - (len * dn[1]);
+                    phase[x] = len;
+                }
+                const auto from_x = static_cast<float>(in.x0 - b.x0);
+                const auto from_y = static_cast<float>(y - b.y0);
+                // the source pixel at a share t of the drip, edges stretched so drips never pull in empty space
+                const auto pixel_at = [&](int x, float t) {
+                    const float ox = std::floor((far_x[x] * t) + 0.5f);
+                    const float oy = std::floor((far_y[x] * t) + 0.5f);
+                    const float px = std::clamp(from_x + static_cast<float>(x) + ox, 0.0f, last_x);
+                    const float py = std::clamp(from_y + oy, 0.0f, last_y);
+                    return (static_cast<int>(py) * sw) + static_cast<int>(px);
+                };
+                constexpr int BATCH = 16;
+                float* d = dst.at(in.x0, y);
+                for (int first = 0; first < w; first += BATCH)
+                {
+                    const int n = std::min(BATCH, w - first);
+                    alignas(64) std::array<int, BATCH> best{};
+                    if (kind == mode::shift)
+                    {
+                        for (int i = 0; i < n; ++i)
+                        {
+                            best[i] = pixel_at(first + i, 1.0f);
+                        }
+                    }
+                    else
+                    {
+                        // the brightest or darkest pixel up the drip, so highlights or shadows run down like wax or ink
+                        alignas(64) std::array<float, BATCH> top{};
+                        alignas(64) std::array<float, BATCH> steps{};
+                        float most = 1.0f;
+                        for (int i = 0; i < n; ++i)
+                        {
+                            best[i] = ((y - b.y0) * sw) + (in.x0 - b.x0) + first + i;
+                            top[i] = own[first + i];
+                            steps[i] = std::clamp(std::ceil(phase[first + i]), 1.0f, static_cast<float>(MAX_SAMPLES));
+                            most = std::max(most, steps[i]);
+                        }
+                        for (float k = 1.0f; k <= most; k += 1.0f)
+                        {
+                            for (int i = 0; i < n; ++i)
+                            {
+                                const int at = pixel_at(first + i, std::min(k / steps[i], 1.0f));
+                                const float l = plane[at];
+                                best[i] = l > top[i] ? at : best[i];
+                                top[i] = std::max(l, top[i]);
+                            }
+                        }
+                    }
+                    for (int i = 0; i < n; ++i)
+                    {
+                        const float* s = src.data + ((best[i] / sw) * src.stride) +
+                                         (static_cast<std::ptrdiff_t>(best[i] % sw) * 4);
+                        core::simd::store4(d + (static_cast<std::ptrdiff_t>(first + i) * 4), core::simd::load4(s));
+                    }
+                }
             }
-            // the brightest or darkest pixel up the drip, so highlights or shadows run down like wax or ink
-            const int steps = std::clamp(static_cast<int>(std::ceil(len)), 1, MAX_SAMPLES);
-            const float sign = kind == mode::brightest ? 1.0f : -1.0f;
-            const float* best = src.at(x, y);
-            for (int k = 1; k <= steps; ++k)
-            {
-                const float* c = sample(static_cast<double>(k) / steps);
-                best = sign * luma(c) > sign * luma(best) ? c : best;
-            }
-            std::copy_n(best, 4, d);
         });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),

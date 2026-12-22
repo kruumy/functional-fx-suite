@@ -1,6 +1,7 @@
 #include "effects/psykostripes.hpp"
 #include "core/mask.hpp"
 #include "core/psyko.hpp"
+#include "core/warp.hpp"
 #include <array>
 
 namespace functional_fx_suite::effects::psykostripes
@@ -70,7 +71,16 @@ namespace functional_fx_suite::effects::psykostripes
         // Stripe Mag along Stripe Dir: the stripes ramp along this vector
         const double turns = v.scalar(p::stripe_dir) / 360.0;
         const core::warp::vec2 grad = core::warp::rotation(turns)({v.scalar(p::stripe_mag), 0.0});
-        core::psyko::render(args, s, [&](const core::warp::vec2& xy) { return (xy[0] * grad[0]) + (xy[1] * grad[1]); });
+        const core::rect& b = args.src.bounds;
+        core::psyko::render(args, s, [&](core::noise::row_noise& /*cache*/, int y, double* ramp, float* /*spare*/) {
+            const core::warp::vec2 from = core::warp::to_xy(args.geometry, b.x0, y);
+            const double base = (from[0] * grad[0]) + (from[1] * grad[1]);
+            const double step = core::XY_PER_FRAME_UNIT / args.geometry.width * grad[0];
+            for (int x = 0; x < b.width(); ++x)
+            {
+                ramp[x] = base + (step * x);
+            }
+        });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),
                           v.toggle(p::invert_mask));

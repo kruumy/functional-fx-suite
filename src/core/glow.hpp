@@ -2,10 +2,12 @@
 
 #include "core/blur.hpp"
 #include "core/buffer.hpp"
+#include "core/noise.hpp"
+#include "core/parallel.hpp"
 #include "core/render_args.hpp"
-#include "core/sample.hpp"
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstdint>
 
 namespace functional_fx_suite::core::glow
@@ -28,7 +30,7 @@ namespace functional_fx_suite::core::glow
     // matte (1 or 3 channels) when there is one
     [[nodiscard]] buffer source(const render_args& args, const image* matte, double from_alpha);
 
-    // hotspots on rgb: keeps hue, v * sum(max(v - t, 0)) / sum(max(v, 0))
+    // hotspots on rgb: keeps hue, v * sum(max(v - t, 0)) / sum(max(v, 0)); 3 or 4 channels
     void hotspots(const image& img, const rgb& th);
 
     // glow threshold on rgb: hotspots scaled by 1 / max(1/128, 1 - min threshold), never above the input
@@ -46,11 +48,41 @@ namespace functional_fx_suite::core::glow
         std::uint32_t seed = 0;
         double z = 0;
 
-        [[nodiscard]] float at(double nx, double ny) const;
+        // its values at n points (nx + i * step, ny)
+        FFX_INLINE void row(noise::row_noise& cache, double nx, double step, double ny, float* out, int n) const
+        {
+            if (amp == 0.0)
+            {
+                std::fill_n(out, n, 1.0f);
+                return;
+            }
+            constexpr int OCTAVES = 8;
+            cache.fbm_3d(seed, nx * freq, step * freq, ny * freq, z, OCTAVES, detail, out, n);
+            const auto k = static_cast<float>(amp);
+            for (int i = 0; i < n; ++i)
+            {
+                out[i] = 1.0f - (k * out[i]);
+            }
+        }
     };
 
     [[nodiscard]] atmosphere make_atmosphere(double amp, double freq, double detail, double seed, double speed,
                                              double time);
+
+    // runs fn(y, values) over every row of `area` in parallel, values being the atmosphere at its pixels
+    template <std::invocable<int, const float*> Fn>
+    void each_row(const atmosphere& a, const rect& area, const frame& f, Fn&& fn)
+    {
+        parallel::for_range(area.y0, area.y1, [&](int y_begin, int y_end) {
+            noise::row_noise cache;
+            const memory::scratch<float> values(static_cast<std::size_t>(std::max(area.width(), 0)));
+            for (int y = y_begin; y < y_end; ++y)
+            {
+                a.row(cache, f.to_nx(area.x0 + 0.5), 1.0 / f.width, f.to_ny(y + 0.5), values.data(), area.width());
+                fn(y, values.data());
+            }
+        });
+    }
 
     // rgb times the atmosphere
     void apply(const atmosphere& a, const image& img, const frame& f);
@@ -65,10 +97,6 @@ namespace functional_fx_suite::core::glow
         overlay
     };
 
-    // one glow over one base, all four channels; `mult_overlay` is UltraGlow's Mult (product overlaid on the base)
-    [[nodiscard]] sample::pixel blend(combine mode, const sample::pixel& g, const sample::pixel& base,
-                                      bool mult_overlay);
-
     struct composite_settings
     {
         double affect_alpha = 0;
@@ -78,7 +106,7 @@ namespace functional_fx_suite::core::glow
         double scale_background = 1;
         double scale_source = 1;
         bool show = false;
-        bool mult_overlay = false;
+        bool mult_overlay = false; // UltraGlow's Mult: the product overlaid on the base
     };
 
     // glow composite into args.dst: the glow (rgb) over `source` and the optional background;

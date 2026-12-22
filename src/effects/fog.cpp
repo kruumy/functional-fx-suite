@@ -1,7 +1,8 @@
 #include "effects/fog.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/zdepth.hpp"
 #include <algorithm>
 #include <array>
@@ -99,46 +100,84 @@ namespace functional_fx_suite::effects::fog
         const core::image& src = args.src;
         const core::image& dst = args.dst;
 
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* o = dst.at(x, y);
-            if (!src.bounds.contains(x, y))
+        const core::rect in = core::rows::clear_outside(dst, src.bounds);
+        const int w = in.width();
+        const std::array<float, 3> tint{static_cast<float>(color[0]), static_cast<float>(color[1]),
+                                        static_cast<float>(color[2])};
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            const core::memory::scratch<double> at(static_cast<std::size_t>(w) * 3);
+            const core::memory::scratch<float> values(static_cast<std::size_t>(w) * 2);
+            double* nx = at.data();
+            double* ny = nx + w;
+            double* nz = ny + w;
+            float* wisps = values.data();
+            float* amount = wisps + w;
+            for (int y = y_begin; y < y_end; ++y)
             {
-                std::fill_n(o, 4, 0.0f);
-                return;
+                const float* depth = z.at(in.x0, y);
+                float* o = dst.at(in.x0, y);
+                if (view == show::depth)
+                {
+                    for (int x = 0; x < w; ++x)
+                    {
+                        std::fill_n(o + (static_cast<std::ptrdiff_t>(x) * 4), 3, depth[x]);
+                        o[(x * 4) + 3] = 1.0f;
+                    }
+                    continue;
+                }
+                if (turbulence > 0.0)
+                {
+                    const double row = (g.to_ny(y + 0.5) - drift_y) / scale;
+                    for (int x = 0; x < w; ++x)
+                    {
+                        nx[x] = (g.to_nx(in.x0 + x + 0.5) - drift_x) / scale;
+                        ny[x] = row;
+                        nz[x] = evolution + (static_cast<double>(depth[x]) * DEPTH_CELLS);
+                    }
+                    constexpr double GAIN = 0.5;
+                    core::noise::fbm_3d_many(seed, nx, ny, nz, 0.0, detail, GAIN, wisps, w);
+                }
+                else
+                {
+                    std::fill_n(wisps, w, 0.5f);
+                }
+                for (int x = 0; x < w; ++x)
+                {
+                    const double d = depth[x];
+                    // how far into the fog range this pixel lies; an empty range is a hard cut at Fog Start
+                    const double t = span > 0.0 ? std::clamp((d - start) / span, 0.0, 1.0) : (d >= start ? 1.0 : 0.0);
+                    amount[x] = static_cast<float>(
+                        density * t * std::max(0.0, 1.0 + (turbulence * ((2.0 * wisps[x]) - 1.0))));
+                }
+                const auto through = static_cast<float>(opacity);
+                for (int x = 0; x < w; ++x)
+                {
+                    const float thickness = amount[x];
+                    amount[x] = through * (curve == falloff::linear ? std::min(1.0f, thickness)
+                                           : curve == falloff::exponential
+                                               ? 1.0f - core::fastmath::exp(-thickness)
+                                               : 1.0f - core::fastmath::exp(-thickness * thickness));
+                }
+                if (view == show::matte)
+                {
+                    for (int x = 0; x < w; ++x)
+                    {
+                        std::fill_n(o + (static_cast<std::ptrdiff_t>(x) * 4), 3, amount[x]);
+                        o[(x * 4) + 3] = 1.0f;
+                    }
+                    continue;
+                }
+                const float* s = src.at(in.x0, y);
+                for (int x = 0; x < w; ++x)
+                {
+                    const float a = s[(x * 4) + 3];
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        o[(x * 4) + c] = core::color::lerp(s[(x * 4) + c], tint[c] * a, amount[x]);
+                    }
+                    o[(x * 4) + 3] = a;
+                }
             }
-            const double d = *z.at(x, y);
-            if (view == show::depth)
-            {
-                std::fill_n(o, 3, static_cast<float>(d));
-                o[3] = 1.0f;
-                return;
-            }
-            // how far into the fog range this pixel lies; an empty range is a hard cut at Fog Start
-            const double t = span > 0.0 ? std::clamp((d - start) / span, 0.0, 1.0) : (d >= start ? 1.0 : 0.0);
-            // each worker thread keeps its own cache; it only holds hashes, so a stale one just misses
-            thread_local core::noise::cached_fbm_3d cache;
-            constexpr double GAIN = 0.5;
-            const double wisps = turbulence > 0.0 ? cache.at(seed, (g.to_nx(x + 0.5) - drift_x) / scale,
-                                                             (g.to_ny(y + 0.5) - drift_y) / scale,
-                                                             evolution + (d * DEPTH_CELLS), detail, GAIN)
-                                                  : 0.5;
-            const double thickness = density * t * std::max(0.0, 1.0 + (turbulence * ((2.0 * wisps) - 1.0)));
-            const double amount = opacity * (curve == falloff::linear        ? std::min(1.0, thickness)
-                                             : curve == falloff::exponential ? 1.0 - std::exp(-thickness)
-                                                                             : 1.0 - std::exp(-thickness * thickness));
-            const auto f = static_cast<float>(amount);
-            if (view == show::matte)
-            {
-                std::fill_n(o, 3, f);
-                o[3] = 1.0f;
-                return;
-            }
-            const float* s = src.at(x, y);
-            for (int c = 0; c < 3; ++c)
-            {
-                o[c] = core::color::lerp(s[c], static_cast<float>(color[c]) * s[3], f);
-            }
-            o[3] = s[3];
         });
     }
 

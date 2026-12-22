@@ -1,8 +1,10 @@
 #include "effects/glowaura.hpp"
 #include "core/color.hpp"
+#include "core/edges.hpp"
+#include "core/fastmath.hpp"
 #include "core/glow.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -76,19 +78,6 @@ namespace functional_fx_suite::effects::glowaura
         param::toggle(27, "invert_matte", "Invert Matte"),
     };
 
-    // the gradient angle in turns, [0, 1)
-    static double direction(const core::image& pic, int x, int y)
-    {
-        const core::rect& b = pic.bounds;
-        const auto at = [&](int px, int py) {
-            return static_cast<double>(*pic.at(std::clamp(px, b.x0, b.x1 - 1), std::clamp(py, b.y0, b.y1 - 1)));
-        };
-        const double gx = at(x + 1, y) - at(x - 1, y);
-        const double gy = at(x, y - 1) - at(x, y + 1);
-        const double turns = std::atan2(gy, gx) / (2.0 * std::numbers::pi);
-        return turns - std::floor(turns);
-    }
-
     static void render(const core::render_args& args)
     {
         const core::param_values& v = *args.params;
@@ -104,51 +93,95 @@ namespace functional_fx_suite::effects::glowaura
         const auto scale_pic = static_cast<float>(PIC_GAIN / core::glow::headroom(th, MIN_HEADROOM));
 
         // mono excess over the threshold: shown by Show Threshold, blurred into the aura's shape
-        core::buffer shown(b, 4);
-        core::buffer pic(b, 1);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const float* c = s.view().at(x, y);
-            const float bw =
-                std::max(0.0f, core::color::luma(c[0] - static_cast<float>(th[0]), c[1] - static_cast<float>(th[1]),
-                                                 c[2] - static_cast<float>(th[2])));
-            *pic.view().at(x, y) = bw;
-            std::fill_n(shown.view().at(x, y), 3, bw * scale_pic);
+        core::buffer shown;
+        const bool show = v.choice(p::show) == 1;
+        if (show)
+        {
+            shown.reset(b, 4);
+        }
+        const core::buffer pic = core::buffer::uninitialized(b, 1);
+        const float below = core::color::luma(static_cast<float>(th[0]), static_cast<float>(th[1]),
+                                              static_cast<float>(th[2]));
+        core::rows::each(b, [&](int y) {
+            const float* c = s.view().at(b.x0, y);
+            float* d = pic.view().at(b.x0, y);
+            for (int x = 0; x < b.width(); ++x)
+            {
+                d[x] = std::max(0.0f, core::color::luma(c[x * 4], c[(x * 4) + 1], c[(x * 4) + 2]) - below);
+            }
+            for (int x = 0; show && x < b.width(); ++x)
+            {
+                std::fill_n(shown.view().at(b.x0 + x, y), 3, d[x] * scale_pic);
+            }
         });
         const double width = v.scalar(p::glow_width);
         const double px = core::blur::amount_px(width, args.geometry);
         core::blur::gaussian(pic.view(), px, px);
 
-        const double twist = width * v.scalar(p::twist) / 4.0;
+        const auto twist = static_cast<float>(width * v.scalar(p::twist) / 4.0);
         const double phase = v.scalar(p::phase) + v.scalar(p::phase_speed) * args.time;
         const std::array phases{phase + v.scalar(p::phase_red), phase + v.scalar(p::phase_green),
                                 phase + v.scalar(p::phase_blue)};
         const double f = v.scalar(p::frequency);
         const std::array freqs{f * v.scalar(p::frequency_red), f * v.scalar(p::frequency_green),
                                f * v.scalar(p::frequency_blue)};
-        const double outer = PIC_GAIN * v.scalar(p::outer_brightness) * width;
+        const auto outer = static_cast<float>(PIC_GAIN * v.scalar(p::outer_brightness) * width);
         const auto saturation = v.scalar_f(p::glow_saturation);
         const auto& color = v.vec(p::color);
         const double brightness = v.scalar(p::brightness);
-        core::buffer aura(b, 4);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const double level = *pic.view().at(x, y) * scale_pic;
-            // bands follow the gradient direction, twisted by the glow's own level
-            const double angle = direction(pic.view(), x, y) + level * twist;
-            core::color::rgb band{};
-            for (int c = 0; c < 3; ++c)
+        const core::buffer aura = core::buffer::uninitialized(b, 4);
+        std::array<float, 3> gain{};
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            gain[c] = static_cast<float>(brightness * color[c]);
+        }
+        const int w = b.width();
+        core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            const core::memory::scratch<float> work(static_cast<std::size_t>(w) * 6);
+            float* gx = work.data();
+            float* gy = gx + w;
+            float* angle = gy + w;
+            float* band = angle + w;
+            for (int y = y_begin; y < y_end; ++y)
             {
-                const double turns = angle * freqs[c] - phases[c];
-                band[c] = static_cast<float>(0.5 + 0.5 * std::sin(2.0 * std::numbers::pi * turns));
-            }
-            band = core::color::sat_scale(band, saturation);
-            const double fade = std::min(1.0, level * outer);
-            float* d = aura.view().at(x, y);
-            for (int c = 0; c < 3; ++c)
-            {
-                d[c] = static_cast<float>(band[c] * fade * brightness * color[c]);
+                const float* level = pic.view().at(b.x0, y);
+                core::edges::gradient_row<1>(pic.view(), y, 0, gx, gy);
+                // at the border only the direction of the one-sided differences changes: undo their doubling
+                gx[0] *= 0.5f;
+                gx[w - 1] *= w > 1 ? 0.5f : 1.0f;
+                for (int x = 0; (y == b.y0 || y == b.y1 - 1) && x < w; ++x)
+                {
+                    gy[x] *= 0.5f;
+                }
+                for (int x = 0; x < w; ++x)
+                {
+                    // bands follow the gradient direction, in turns from 0 to 1, twisted by the glow's own level
+                    const float turns = core::fastmath::atan2_turns(gy[x], gx[x]);
+                    angle[x] = (turns < 0.0f ? turns + 1.0f : turns) + (level[x] * scale_pic * twist);
+                }
+                for (std::size_t c = 0; c < 3; ++c)
+                {
+                    const auto freq = static_cast<float>(freqs[c]);
+                    const auto start = static_cast<float>(phases[c] - std::floor(phases[c]));
+                    float* o = band + (static_cast<std::ptrdiff_t>(c) * w);
+                    for (int x = 0; x < w; ++x)
+                    {
+                        o[x] = 0.5f + (0.5f * core::fastmath::sin_turns((angle[x] * freq) - start));
+                    }
+                }
+                float* d = aura.view().at(b.x0, y);
+                for (int x = 0; x < w; ++x)
+                {
+                    const core::color::rgb pure =
+                        core::color::sat_scale({band[x], band[x + w], band[x + (2 * w)]}, saturation);
+                    const float fade = std::min(1.0f, level[x] * scale_pic * outer);
+                    d[x * 4] = pure[0] * fade * gain[0];
+                    d[(x * 4) + 1] = pure[1] * fade * gain[1];
+                    d[(x * 4) + 2] = pure[2] * fade * gain[2];
+                    d[(x * 4) + 3] = 0.0f;
+                }
             }
         });
-
         const core::glow::composite_settings settings{
             .affect_alpha = v.scalar(p::affect_alpha),
             .mode = static_cast<core::glow::combine>(v.choice(p::combine)),
@@ -156,7 +189,7 @@ namespace functional_fx_suite::effects::glowaura
             .light_bg = v.scalar(p::light_background),
             .scale_background = v.scalar(p::bg_brightness),
             .scale_source = v.scalar(p::source_opacity),
-            .show = v.choice(p::show) == 1,
+            .show = show,
         };
         core::glow::composite(args, args.src, aura.view(), shown.view(), settings);
     }

@@ -70,6 +70,14 @@ namespace functional_fx_suite::core::simd
         {
             return map(a, b, [](T x, T y) { return x / y; });
         }
+        friend vec operator-(T k, const vec& a)
+        {
+            return all(k) - a;
+        }
+        friend vec operator*(T k, const vec& a)
+        {
+            return all(k) * a;
+        }
         friend vec operator+(const vec& a, T k)
         {
             return a + all(k);
@@ -129,6 +137,32 @@ namespace functional_fx_suite::core::simd
         f4 r;
         std::memcpy(&r, reinterpret_cast<const char*>(&v) + sizeof(r), sizeof(r));
         return r;
+    }
+
+    template <class V> FFX_INLINE V min(const V& a, const V& b)
+    {
+#if FFX_VECTOR_TYPES
+        return a < b ? a : b;
+#else
+        return V::map(a, b, [](auto x, auto y) { return x < y ? x : y; });
+#endif
+    }
+    template <class V> FFX_INLINE V max(const V& a, const V& b)
+    {
+#if FFX_VECTOR_TYPES
+        return a > b ? a : b;
+#else
+        return V::map(a, b, [](auto x, auto y) { return x > y ? x : y; });
+#endif
+    }
+    // the first three from `rgb`, the last from `alpha`
+    FFX_INLINE f4 with_alpha(const f4& rgb, const f4& alpha)
+    {
+#if FFX_VECTOR_TYPES
+        return __builtin_shufflevector(rgb, alpha, 0, 1, 2, 7);
+#else
+        return f4{rgb[0], rgb[1], rgb[2], alpha[3]};
+#endif
     }
 
     // turns 8 rows of 8 into 8 columns

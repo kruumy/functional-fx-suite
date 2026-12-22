@@ -79,6 +79,6 @@ namespace functional_fx_suite::core::flare
         frame geometry;
     };
 
-    // adds the lens's elements to the rgb of dst
+    // adds the lens's elements to dst, which has 3 channels
     void draw(const image& dst, const lens& l, const settings& s);
 } // namespace functional_fx_suite::core::flare
