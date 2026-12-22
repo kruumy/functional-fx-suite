@@ -41,7 +41,16 @@ namespace functional_fx_suite::core::rays
         double x = 0; // shift + time * speed
         double y = 0;
         // out[i] = its value at (nx + i * step, ny)
-        void row(noise::row_noise& cache, double nx, double step, double ny, float* out, int n) const;
+        FFX_INLINE void row(noise::row_noise& cache, double nx, double step, double ny, float* out, int n) const
+        {
+            cache.fbm_2d(seed, (nx + x) * freq, step * freq, (ny + y) * freq, 1, out, n);
+            const auto top = static_cast<float>(1.0 + (amp * 0.5));
+            const auto depth = static_cast<float>(amp);
+            for (int i = 0; i < n; ++i)
+            {
+                out[i] = top - (depth * out[i]);
+            }
+        }
     };
 
     // the path from the params f_rays and f_edgerays both declare, `P` being the effect's param enum;

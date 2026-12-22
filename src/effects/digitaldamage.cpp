@@ -162,7 +162,7 @@ namespace functional_fx_suite::effects::digitaldamage
 
     // a smooth noise value at its centre, summed over octaves
     // a smooth noise value at its centre, summed and spread to -1..1
-    static double block_noise(const block_spec& b, double x, double y, double t, std::uint32_t seed)
+    FFX_INLINE static double block_noise(const block_spec& b, double x, double y, double t, std::uint32_t seed)
     {
         double sum = 0.0;
         double norm = 0.0;
@@ -262,7 +262,7 @@ namespace functional_fx_suite::effects::digitaldamage
             std::array<double, 3> rgb{};
             std::array<double, 3> color{};
         };
-        const auto noise_blocks_at = [&](double x, double y) {
+        const auto noise_blocks_at = [&](double x, double y) FFX_INLINE_LAMBDA {
             noise_blocks n;
             constexpr std::array<double, 3> THRESHOLDS{0.31, 0.36, 0.52};
             const double bigger =

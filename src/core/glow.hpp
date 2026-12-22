@@ -79,7 +79,7 @@ namespace functional_fx_suite::core::glow
             for (int y = y_begin; y < y_end; ++y)
             {
                 a.row(cache, f.to_nx(area.x0 + 0.5), 1.0 / f.width, f.to_ny(y + 0.5), values.data(), area.width());
-                fn(y, values.data());
+                FFX_INLINED fn(y, values.data());
             }
         });
     }

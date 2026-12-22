@@ -384,7 +384,7 @@ namespace functional_fx_suite::effects::shake
         // the remapped depth at continuous pixel position (x, y). Without Wrap the depth map's edge pixels extend
         // outward, so a spot past the frame takes the depth of the edge it left rather than reading as nearest. Far
         // Depth below Near Depth reverses the range; an empty range is a hard cut at Near Depth
-        [[nodiscard]] double at(double x, double y) const
+        [[nodiscard]] FFX_INLINE double at(double x, double y) const
         {
             const core::image& img = z.view();
             // an empty depth image has no edge to clamp to; bilinear reads it as 0
@@ -451,7 +451,7 @@ namespace functional_fx_suite::effects::shake
 
     // inside a hard depth edge, steps toward its far side, so a gap the near surface opens is filled by stretching the
     // surface behind it rather than the blend along the edge
-    static std::array<double, 2> far_side(const depth_field& z, std::array<double, 2> p)
+    FFX_INLINE static std::array<double, 2> far_side(const depth_field& z, std::array<double, 2> p)
     {
         constexpr double EDGE = 0.25; // remapped depth change per pixel that counts as an edge
         constexpr int MAX_STEPS = 3;
@@ -472,7 +472,7 @@ namespace functional_fx_suite::effects::shake
     // the source position for output point n. With depth, every depth t would read the source at its own spot; the
     // pixel shown is the nearest surface whose depth matches the spot it would be read from, found by marching t from
     // near to far in about one-pixel steps
-    static std::array<double, 2> locate(const core::frame& g, const pass& ps, const depth_field& z, double f, double nx,
+    FFX_INLINE static std::array<double, 2> locate(const core::frame& g, const pass& ps, const depth_field& z, double f, double nx,
                                         double ny)
     {
         const auto at = [&](double t) { return source_px(g, ps, f, z.scale(t), nx, ny); };
@@ -511,7 +511,7 @@ namespace functional_fx_suite::effects::shake
         return p1;
     }
 
-    static core::sample::pixel warp(const core::render_args& args, const pass& ps, const depth_field& z, double nx,
+    FFX_INLINE static core::sample::pixel warp(const core::render_args& args, const pass& ps, const depth_field& z, double nx,
                                     double ny, core::sample::wrap mode)
     {
         const core::frame& g = args.geometry;

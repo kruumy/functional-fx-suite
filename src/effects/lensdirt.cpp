@@ -81,7 +81,7 @@ namespace functional_fx_suite::effects::lensdirt
 
 
         // the dirt, 0..1, along n pixels of row y from x0
-        void row(const core::frame& f, int x0, int y, core::noise::row_noise& cache, float* out, int n) const
+        FFX_INLINE void row(const core::frame& f, int x0, int y, core::noise::row_noise& cache, float* out, int n) const
         {
             constexpr int OCTAVES = 4;
             const double step = 1.0 / f.width;
@@ -105,7 +105,7 @@ namespace functional_fx_suite::effects::lensdirt
 
       private:
         // every pixel takes the strongest speck over it; a speck reaches one cell past its own at most
-        void add_specks(double from, double step, double ny, float* out, int n) const
+        FFX_INLINE void add_specks(double from, double step, double ny, float* out, int n) const
         {
             const double cell = speck_size * SPECK_CELLS;
             const double first = std::floor(from / cell) - 1.0;

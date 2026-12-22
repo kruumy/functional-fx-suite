@@ -408,7 +408,7 @@ namespace functional_fx_suite::effects::filmdamage
     }
 
     // coverage of one blob at (x, y), xy units; px is one pixel in xy units
-    static double stamp_alpha(const stamp& s, double x, double y, double px)
+    FFX_INLINE static double stamp_alpha(const stamp& s, double x, double y, double px)
     {
         const double dx = x - s.x;
         const double dy = y - s.y;
@@ -706,7 +706,7 @@ namespace functional_fx_suite::effects::filmdamage
         const int hold = v.choice(p::grain_hold);
         const std::uint32_t grain_seed = core::noise::seed_bits(seed + 0.123);
         // channel c of a row of grain, `step` floats per pixel; x0 is where the row starts
-        const auto grain_row = [&](int x0, int y, int c, float* out, int step, int n) {
+        const auto grain_row = [&](int x0, int y, int c, float* out, int step, int n) FFX_INLINE_LAMBDA {
             const auto [px, py] = core::damage::frame_pixel(f, x0, y);
             const std::uint32_t frame_hash = core::noise::combine(
                 grain_seed, static_cast<std::uint32_t>(grain_frame(hold, frame, static_cast<int>(py & 1U))));

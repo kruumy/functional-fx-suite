@@ -24,16 +24,6 @@ namespace functional_fx_suite::core::rays
         return {inv[0] * scale, inv[1] * scale, inv[2] * scale};
     }
 
-    void shimmer::row(noise::row_noise& cache, double nx, double step, double ny, float* out, int n) const
-    {
-        cache.fbm_2d(seed, (nx + x) * freq, step * freq, (ny + y) * freq, 1, out, n);
-        const auto top = static_cast<float>(1.0 + (amp * 0.5));
-        const auto depth = static_cast<float>(amp);
-        for (int i = 0; i < n; ++i)
-        {
-            out[i] = top - (depth * out[i]);
-        }
-    }
 
     // ray integration weight at t in [0, 1] along the path
     static double weight(const ray_shape& s, double t)
@@ -137,7 +127,7 @@ namespace functional_fx_suite::core::rays
         const auto at = [&](int gx, int gy) { return out.view().at(gx, gy); };
         const auto x_of = [&](int gx) { return b.x0 + (gx + 0.5) * step; };
         const auto y_of = [&](int gy) { return b.y0 + (gy + 0.5) * step; };
-        const auto draw = [&](int gx, int gy) {
+        const auto draw = [&](int gx, int gy) FFX_INLINE_LAMBDA {
             float* d = at(gx, gy);
             if (same_length)
             {

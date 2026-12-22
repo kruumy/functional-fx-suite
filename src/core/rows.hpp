@@ -17,7 +17,7 @@ namespace functional_fx_suite::core::rows
         parallel::for_range(area.y0, area.y1, [&](int y_begin, int y_end) {
             for (int y = y_begin; y < y_end; ++y)
             {
-                fn(y);
+                FFX_INLINED fn(y);
             }
         });
     }

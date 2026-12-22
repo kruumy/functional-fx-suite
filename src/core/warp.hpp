@@ -124,7 +124,9 @@ namespace functional_fx_suite::core::warp
             {
                 for (int x = o.bounds.x0; x < o.bounds.x1; ++x)
                 {
-                    const vec2 p = to_px(args.geometry, fn(x, y, to_xy(args.geometry, x, y)));
+                    vec2 at{};
+                    FFX_INLINED at = fn(x, y, to_xy(args.geometry, x, y));
+                    const vec2 p = to_px(args.geometry, at);
                     float* q = o.at(x, y);
                     q[0] = static_cast<float>(p[0]);
                     q[1] = static_cast<float>(p[1]);

@@ -790,7 +790,7 @@ namespace functional_fx_suite::effects::vhs
                 const row_info& r = row(y);
                 const auto line = static_cast<double>(r.line);
                 // the noise at frame position nx * scale along the row
-                const auto noise_at = [&](std::uint32_t s, double scale, double at) {
+                const auto noise_at = [&](std::uint32_t s, double scale, double at) FFX_INLINE_LAMBDA {
                     cache.fbm_2d(s, nx / scale, step / scale, at, 1, noise, n);
                 };
                 core::sample::shifted_row<3>(cv, in.x0 + 0.5 - shift_x - r.chroma_dx, y + 0.5 + shift_y, color, n);

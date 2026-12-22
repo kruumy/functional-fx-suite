@@ -60,7 +60,7 @@ namespace functional_fx_suite::core::parallel
             {
                 for (int x = area.x0; x < area.x1; ++x)
                 {
-                    fn(x, y);
+                    FFX_INLINED fn(x, y);
                 }
             }
         });

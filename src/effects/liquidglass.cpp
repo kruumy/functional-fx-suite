@@ -140,7 +140,7 @@ namespace functional_fx_suite::effects::liquidglass
             const core::memory::scratch<float> cells(static_cast<std::size_t>(gw) + (2 * PAD));
             const core::memory::scratch<float> store(static_cast<std::size_t>(w) * 3);
             std::fill_n(cells.data(), static_cast<std::size_t>(gw) + (2 * PAD), 0.0f);
-            const auto read = [&](int y, float* row) {
+            const auto read = [&](int y, float* row) FFX_INLINE_LAMBDA {
                 const double at = ((y + 0.5) / s) - 0.5;
                 const int above = static_cast<int>(std::floor(at));
                 const auto t = static_cast<float>(at - above);
