@@ -1,7 +1,11 @@
 #pragma once
 
 #include "core/buffer.hpp"
+#include "core/fastmath.hpp"
 #include "core/sample.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <vector>
 
@@ -34,6 +38,52 @@ namespace functional_fx_suite::core
         {
             const double s = scale(l);
             return sample::line_sum(level(l), (x - origin_x_) * s, (y - origin_y_) * s, dx * s, dy * s, n, w, mode);
+        }
+
+        // out[i] = the lookup at (x[i], y[i]) in level-0 pixel coordinates, bilinear, or trilinear where size[i], in
+        // level-0 pixels, is above 1. `size` may be null
+        FFX_INLINE void lookups(const float* x, const float* y, const float* size, int n, float* out,
+                                sample::wrap mode) const
+        {
+            constexpr int BATCH = 16;
+            const auto ox = static_cast<float>(origin_x_);
+            const auto oy = static_cast<float>(origin_y_);
+            const auto top = static_cast<float>(levels() - 1);
+            for (int begin = 0; begin < n; begin += BATCH)
+            {
+                const int count = std::min(BATCH, n - begin);
+                alignas(32) std::array<int, BATCH> level{};
+                alignas(32) std::array<float, BATCH> t{};
+                alignas(32) std::array<float, BATCH> lx;
+                alignas(32) std::array<float, BATCH> ly;
+                if (size != nullptr)
+                {
+                    for (int i = 0; i < count; ++i)
+                    {
+                        const float l = std::min(fastmath::log2(std::max(size[begin + i], 1.0f)), top);
+                        level[i] = static_cast<int>(l);
+                        t[i] = l - static_cast<float>(level[i]);
+                    }
+                }
+                for (int i = 0; i < count; ++i)
+                {
+                    // 2^-level
+                    const auto s = std::bit_cast<float>((127 - level[i]) << 23);
+                    lx[i] = (x[begin + i] - ox) * s;
+                    ly[i] = (y[begin + i] - oy) * s;
+                }
+                for (int i = 0; i < count; ++i)
+                {
+                    simd::f4 v = sample::local4(levels_[static_cast<std::size_t>(level[i])], lx[i], ly[i], mode);
+                    if (t[i] > 0.0f)
+                    {
+                        const simd::f4 next = sample::local4(levels_[static_cast<std::size_t>(level[i]) + 1],
+                                                             lx[i] * 0.5f, ly[i] * 0.5f, mode);
+                        v += (next - v) * t[i];
+                    }
+                    simd::store4(out + (static_cast<std::ptrdiff_t>(begin + i) * 4), v);
+                }
+            }
         }
 
       private:

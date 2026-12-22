@@ -66,6 +66,7 @@ namespace functional_fx_suite::effects::distortrgb
             using walk = core::warp::row_walk<offset_rows>;
             std::array walks{walk(red, width, src.filtered()), walk(green, width, src.filtered()),
                              walk(blue, width, src.filtered())};
+            const core::memory::scratch<float> row(static_cast<std::size_t>(width) * 4);
             for (int y = y_begin; y < y_end; ++y)
             {
                 float* d = dst.at(dst.bounds.x0, y);
@@ -73,10 +74,10 @@ namespace functional_fx_suite::effects::distortrgb
                 {
                     walk& w = walks[static_cast<std::size_t>(c)];
                     w.go(y);
+                    src.lookups(w.x(), w.y(), w.footprints(), width, row.data());
                     for (int i = 0; i < width; ++i)
                     {
-                        const float* q = w.at(i);
-                        d[(i * 4) + c] = src.at(q[0], q[1], src.filtered() ? w.footprint(i) : 0.0f)[c];
+                        d[(i * 4) + c] = row[(static_cast<std::size_t>(i) * 4) + c];
                     }
                 }
                 for (int i = 0; i < width; ++i)

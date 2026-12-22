@@ -76,6 +76,11 @@ namespace functional_fx_suite::core::warp
             }
             return a + ((pyramid_.lookup4(x, y, l.level + 1, mode_) - a) * l.t);
         }
+        // at() for n positions, 4 floats each into out; `footprint` may be null when not filtered()
+        FFX_INLINE void lookups(const float* x, const float* y, const float* footprint, int n, float* out) const
+        {
+            pyramid_.lookups(x, y, filter_ ? footprint : nullptr, n, out, mode_);
+        }
         // sample::line_sum on a fractional pyramid level, whatever the filter
         [[nodiscard]] FFX_INLINE simd::f4 line_sum(const vec2& p, const vec2& step, int n, const float* w,
                                                    float level) const
@@ -135,92 +140,119 @@ namespace functional_fx_suite::core::warp
         return {q[0], q[1]};
     }
 
-    // the rows a warp reads its positions from: rows(y, scratch) returns the positions of the pixels of output row y and
-    // the one after its last, 2 floats each, using the scratch row if it has to work them out. Here, those of field()
+    // where the pixels of output row y, and the one after its last, read from: a source of positions for row_walk.
+    // This one reads the positions stored by field()
     struct field_rows
     {
         const image* field;
 
-        FFX_INLINE const float* operator()(int y, float* /*scratch*/) const
+        FFX_INLINE void operator()(int y, float* px, float* py) const
         {
-            return field->row(y) + (static_cast<std::ptrdiff_t>(field->bounds.x0) * 2);
+            const float* q = field->row(y) + (static_cast<std::ptrdiff_t>(field->bounds.x0) * 2);
+            const int n = field->bounds.width();
+            for (int i = 0; i < n; ++i)
+            {
+                px[i] = q[2 * i];
+                py[i] = q[(2 * i) + 1];
+            }
         }
     };
 
-    // the same for every pixel moved by `amount` times its value in a buffer from offsets()
+    // and this one moves every pixel by `amount` times its value in a buffer from offsets()
     struct offset_rows
     {
         const image* offsets;
         float amount;
 
-        FFX_INLINE const float* operator()(int y, float* scratch) const
+        FFX_INLINE void operator()(int y, float* px, float* py) const
         {
             const rect& b = offsets->bounds;
             const float* o = offsets->row(y) + (static_cast<std::ptrdiff_t>(b.x0) * 2);
             const auto cx = static_cast<float>(b.x0) + 0.5f;
             const auto cy = static_cast<float>(y) + 0.5f;
+            const float k = amount;
             const int n = b.width();
             for (int i = 0; i < n; ++i)
             {
-                scratch[2 * i] = cx + static_cast<float>(i) + (amount * o[2 * i]);
-                scratch[(2 * i) + 1] = cy + (amount * o[(2 * i) + 1]);
+                px[i] = cx + static_cast<float>(i) + (k * o[2 * i]);
+                py[i] = cy + (k * o[(2 * i) + 1]);
             }
-            return scratch;
         }
     };
 
-    // walks a warp's position rows downwards, keeping the one below each for footprints
+    // walks a warp's position rows downwards, keeping the one below each for the footprints
     template <class Rows> class row_walk
     {
       public:
         // `width` output pixels per row; footprints only when `sized`
         row_walk(const Rows& rows, int width, bool sized)
-            : rows_(&rows), width_(width), sized_(sized), store_((static_cast<std::size_t>(width) * 5) + 4)
+            : rows_(&rows), width_(width), sized_(sized), store_((static_cast<std::size_t>(width) + 1) * 5)
         {
         }
         // moves to row y
         FFX_INLINE void go(int y)
         {
-            const auto row = [&](int i) { return store_.data() + (i * 2 * (static_cast<std::ptrdiff_t>(width_) + 1)); };
+            const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(width_) + 1;
+            const auto load = [&](int side, int row) {
+                float* p = store_.data() + (side * 2 * n);
+                (*rows_)(row, p, p + n);
+            };
             if (!sized_)
             {
-                q_ = (*rows_)(y, row(0));
+                load(0, y);
+                x_ = store_.data();
+                y_ = x_ + n;
                 return;
             }
-            q_ = below_ != nullptr && below_y_ == y ? below_ : (*rows_)(y, row(side_ ^= 1));
-            below_ = (*rows_)(y + 1, row(side_ ^= 1));
-            below_y_ = y + 1;
-            float* out = store_.data() + (4 * (static_cast<std::ptrdiff_t>(width_) + 1));
+            // the row below becomes the current one
+            side_ ^= 1;
+            if (!started_ || below_ != y)
+            {
+                load(side_, y);
+            }
+            load(side_ ^ 1, y + 1);
+            started_ = true;
+            below_ = y + 1;
+            x_ = store_.data() + (side_ * 2 * n);
+            y_ = x_ + n;
+            const float* bx = store_.data() + ((side_ ^ 1) * 2 * n);
+            const float* by = bx + n;
+            float* size = store_.data() + (4 * n);
             for (int i = 0; i < width_; ++i)
             {
-                const float ax = q_[(2 * i) + 2] - q_[2 * i];
-                const float ay = q_[(2 * i) + 3] - q_[(2 * i) + 1];
-                const float bx = below_[2 * i] - q_[2 * i];
-                const float by = below_[(2 * i) + 1] - q_[(2 * i) + 1];
-                out[i] = std::sqrt(std::max((ax * ax) + (ay * ay), (bx * bx) + (by * by)));
+                const float ax = x_[i + 1] - x_[i];
+                const float ay = y_[i + 1] - y_[i];
+                const float dx = bx[i] - x_[i];
+                const float dy = by[i] - y_[i];
+                size[i] = std::sqrt(std::max((ax * ax) + (ay * ay), (dx * dx) + (dy * dy)));
             }
-            size_ = out;
+            size_ = size;
         }
-        // where output pixel i of the row reads from
-        [[nodiscard]] FFX_INLINE const float* at(int i) const
+        // where the row's output pixels read from
+        [[nodiscard]] FFX_INLINE const float* x() const
         {
-            return q_ + (static_cast<std::ptrdiff_t>(i) * 2);
+            return x_;
         }
-        // the longest step to a neighbouring output pixel, in source pixels; only when sized
-        [[nodiscard]] FFX_INLINE float footprint(int i) const
+        [[nodiscard]] FFX_INLINE const float* y() const
         {
-            return size_[i];
+            return y_;
+        }
+        // the longest step to a neighbouring output pixel, in source pixels; null unless sized
+        [[nodiscard]] FFX_INLINE const float* footprints() const
+        {
+            return size_;
         }
 
       private:
         const Rows* rows_;
         int width_;
         bool sized_;
-        memory::scratch<float> store_; // two rows of positions, then one of footprints
+        memory::scratch<float> store_; // x and y of two rows, then the footprints
         int side_ = 0;
-        const float* q_ = nullptr;
-        const float* below_ = nullptr;
-        int below_y_ = 0;
+        bool started_ = false;
+        int below_ = 0;
+        const float* x_ = nullptr;
+        const float* y_ = nullptr;
         const float* size_ = nullptr;
     };
 
@@ -234,12 +266,7 @@ namespace functional_fx_suite::core::warp
             for (int y = y_begin; y < y_end; ++y)
             {
                 walk.go(y);
-                float* d = dst.at(dst.bounds.x0, y);
-                for (int i = 0; i < width; ++i, d += 4)
-                {
-                    const float* q = walk.at(i);
-                    simd::store4(d, s.at(q[0], q[1], s.filtered() ? walk.footprint(i) : 0.0f));
-                }
+                s.lookups(walk.x(), walk.y(), walk.footprints(), width, dst.at(dst.bounds.x0, y));
             }
         });
     }
@@ -302,27 +329,38 @@ namespace functional_fx_suite::core::warp
         parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
             row_walk<Rows> walk0(from, width, s.filtered());
             row_walk<Rows> walk1(to, width, s.filtered());
+            const memory::scratch<float> row(static_cast<std::size_t>(width) * 4);
+            const memory::scratch<float> at(static_cast<std::size_t>(width) * 3);
+            float* px = at.data();
+            float* py = px + width;
+            float* size = py + width;
             for (int y = y_begin; y < y_end; ++y)
             {
                 walk0.go(y);
                 walk1.go(y);
                 float* d = dst.at(dst.bounds.x0, y);
-                for (int i = 0; i < width; ++i, d += 4)
+                std::fill_n(d, static_cast<std::ptrdiff_t>(width) * 4, 0.0f);
+                for (int k = 0; k < n; ++k)
                 {
-                    const float* a = walk0.at(i);
-                    const float* b = walk1.at(i);
-                    const float dx = (b[0] - a[0]) * share;
-                    const float dy = (b[1] - a[1]) * share;
-                    const float size = s.filtered() ? walk0.footprint(i) : 0.0f;
-                    const float grow = s.filtered() ? (walk1.footprint(i) - size) * share : 0.0f;
-                    simd::f4 sum{};
-                    for (int k = 0; k < n; ++k)
+                    const float f = static_cast<float>(k) * share;
+                    const auto between = [&](const float* a, const float* b, float* o) {
+                        for (int i = 0; i < width; ++i)
+                        {
+                            o[i] = a[i] + ((b[i] - a[i]) * f);
+                        }
+                    };
+                    between(walk0.x(), walk1.x(), px);
+                    between(walk0.y(), walk1.y(), py);
+                    if (s.filtered())
                     {
-                        const auto f = static_cast<float>(k);
-                        sum += s.at(a[0] + (dx * f), a[1] + (dy * f), size + (grow * f)) *
-                               simd::load4(weights[static_cast<std::size_t>(k)].data());
+                        between(walk0.footprints(), walk1.footprints(), size);
                     }
-                    simd::store4(d, sum);
+                    s.lookups(px, py, size, width, row.data());
+                    const simd::f4 w = simd::load4(weights[static_cast<std::size_t>(k)].data());
+                    for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(width) * 4; i += 4)
+                    {
+                        simd::store4(d + i, simd::load4(d + i) + (simd::load4(row.data() + i) * w));
+                    }
                 }
             }
         });

@@ -142,17 +142,19 @@ namespace functional_fx_suite::effects::heatdistortion
             for (int y = y_begin; y < y_end; ++y)
             {
                 walk.go(y);
+                src.lookups(walk.x(), walk.y(), walk.footprints(), dst.bounds.width(), dst.at(dst.bounds.x0, y));
                 for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
                 {
                     const int i = x - dst.bounds.x0;
-                    const float* at = walk.at(i);
-                    core::simd::f4 px = src.at(at[0], at[1], src.filtered() ? walk.footprint(i) : 0.0f);
                     const float w = *bl.at(x, y);
                     if (w > 0.0f)
                     {
-                        px += (core::sample::bilinear4(blurred.view(), at[0], at[1], wrap) - px) * w;
+                        float* d = dst.at(x, y);
+                        const core::simd::f4 px = core::simd::load4(d);
+                        const core::simd::f4 soft =
+                            core::sample::bilinear4(blurred.view(), walk.x()[i], walk.y()[i], wrap);
+                        core::simd::store4(d, px + ((soft - px) * w));
                     }
-                    core::simd::store4(dst.at(x, y), px);
                 }
             }
         });

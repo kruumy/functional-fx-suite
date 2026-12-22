@@ -42,7 +42,7 @@ namespace functional_fx_suite::core::blur
     {
         using simd::f8;
         alignas(32) static constexpr float ZERO[LANES]{};
-        const f8 inv = simd::splat<8>(1.0f / static_cast<float>((2.0 * radius) + 1.0));
+        const f8 inv = simd::splat8(1.0f / static_cast<float>((2.0 * radius) + 1.0));
         f8 s0{};
         f8 s1{};
         f8 s2{};

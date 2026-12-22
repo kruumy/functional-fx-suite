@@ -109,16 +109,20 @@ namespace functional_fx_suite::core::sample
         return out;
     }
 
+    // the 2 x 2 texels at p mixed down their columns by ty: the left result, then the right one. The caller has checked
+    // that all four exist
+    [[nodiscard]] FFX_INLINE simd::f8 mix_rows(const float* p, std::ptrdiff_t stride, float ty)
+    {
+        const simd::f8 top = simd::load8(p);
+        return top + ((simd::load8(p + stride) - top) * ty);
+    }
+
     // four 4-channel texels around p mixed by (tx, ty); the caller has checked that all of them exist
     [[nodiscard]] FFX_INLINE simd::f4 mix_texels(const float* p, std::ptrdiff_t stride, float tx, float ty)
     {
-        const simd::f4 a = simd::load4(p);
-        const simd::f4 b = simd::load4(p + 4);
-        const simd::f4 c = simd::load4(p + stride);
-        const simd::f4 d = simd::load4(p + stride + 4);
-        const simd::f4 top = a + ((b - a) * tx);
-        const simd::f4 bottom = c + ((d - c) * tx);
-        return top + ((bottom - top) * ty);
+        const simd::f8 r = mix_rows(p, stride, ty);
+        const simd::f4 left = simd::low(r);
+        return left + ((simd::high(r) - left) * tx);
     }
 
     // bilinear() of a 4-channel image as a vector
@@ -134,6 +138,24 @@ namespace functional_fx_suite::core::sample
                               static_cast<float>(fx - ix), static_cast<float>(fy - iy));
         }
         const pixel p = bilinear_any(img, x, y, mode);
+        return simd::load4(p.data());
+    }
+
+    // bilinear4() with float positions counted from the corner of the image's bounds
+    [[nodiscard]] FFX_INLINE simd::f4 local4(const image& img, float x, float y, wrap mode)
+    {
+        const float fx = x - 0.5f;
+        const float fy = y - 0.5f;
+        if (fx >= 0.0f && fx < static_cast<float>(img.bounds.width() - 1) && fy >= 0.0f &&
+            fy < static_cast<float>(img.bounds.height() - 1))
+        {
+            const int ix = static_cast<int>(fx);
+            const int iy = static_cast<int>(fy);
+            return mix_texels(img.data + (iy * img.stride) + (static_cast<std::ptrdiff_t>(ix) * 4), img.stride,
+                              fx - static_cast<float>(ix), fy - static_cast<float>(iy));
+        }
+        const pixel p = bilinear_any(img, static_cast<double>(x) + img.bounds.x0, static_cast<double>(y) + img.bounds.y0,
+                                     mode);
         return simd::load4(p.data());
     }
 
@@ -161,27 +183,45 @@ namespace functional_fx_suite::core::sample
         constexpr double MARGIN = 1.0 / 64.0;
         const double max_x = img.bounds.width() - 1 - MARGIN;
         const double max_y = img.bounds.height() - 1 - MARGIN;
-        simd::f4 sum{};
         if (std::min(fx, ex) >= MARGIN && std::max(fx, ex) < max_x && std::min(fy, ey) >= MARGIN &&
             std::max(fy, ey) < max_y)
         {
-            // positions as 32.32 fixed point: one integer addition per tap gives the texel and the fraction
-            constexpr double ONE = 4294967296.0;
-            auto px = static_cast<std::int64_t>(fx * ONE);
-            auto py = static_cast<std::int64_t>(fy * ONE);
-            const auto sx = static_cast<std::int64_t>(dx * ONE);
-            const auto sy = static_cast<std::int64_t>(dy * ONE);
-            constexpr float FRACTION = 1.0f / 2147483648.0f;
-            const auto fraction = [](std::int64_t v) {
-                return static_cast<float>(static_cast<std::int32_t>((v & 0xffffffff) >> 1)) * FRACTION;
-            };
-            for (int i = 0; i < n; ++i, px += sx, py += sy)
+            constexpr int BATCH = 8;
+            // two sums of both texel columns: one keeps the left column's weights, the other the right one's
+            simd::f8 left{};
+            simd::f8 right{};
+            const simd::f8 sx = simd::splat8(static_cast<float>(dx));
+            const simd::f8 sy = simd::splat8(static_cast<float>(dy));
+            const simd::f8 bx = simd::splat8(static_cast<float>(fx));
+            const simd::f8 by = simd::splat8(static_cast<float>(fy));
+            const auto stride = static_cast<int>(img.stride);
+            alignas(32) static constexpr std::array<float, BATCH> COUNT{0, 1, 2, 3, 4, 5, 6, 7};
+            const simd::f8 count = simd::load8(COUNT.data());
+            for (int i = 0; i < n; i += BATCH)
             {
-                const float* p = img.data + ((py >> 32) * img.stride) + ((px >> 32) * 4);
-                sum += mix_texels(p, img.stride, fraction(px), fraction(py)) * w[i];
+                const simd::f8 at = count + static_cast<float>(i);
+                const simd::f8 px = bx + (sx * at);
+                const simd::f8 py = by + (sy * at);
+                const simd::i8 ix = simd::to_int(px);
+                const simd::i8 iy = simd::to_int(py);
+                alignas(32) std::array<std::int32_t, BATCH> texel;
+                alignas(32) std::array<float, BATCH> tx;
+                alignas(32) std::array<float, BATCH> ty;
+                simd::store8(texel.data(), (iy * stride) + (ix * 4));
+                simd::store8(tx.data(), px - simd::to_float(ix));
+                simd::store8(ty.data(), py - simd::to_float(iy));
+                const int end = std::min(BATCH, n - i);
+                for (int k = 0; k < end; ++k)
+                {
+                    const simd::f8 r = mix_rows(img.data + texel[k], img.stride, ty[k]);
+                    const float wr = w[i + k] * tx[k];
+                    left += r * (w[i + k] - wr);
+                    right += r * wr;
+                }
             }
-            return sum;
+            return simd::low(left) + simd::high(right);
         }
+        simd::f4 sum{};
         for (int i = 0; i < n; ++i)
         {
             sum += bilinear4(img, x + (dx * i), y + (dy * i), mode) * w[i];
