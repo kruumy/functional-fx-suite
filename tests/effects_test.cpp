@@ -2722,6 +2722,84 @@ namespace functional_fx_suite::tests::effects_test
               "f_timedisplace reads the frames it asked for");
         check(std::ranges::equal(floats(out.view()), floats(src.view())), "f_timedisplace leaves no pixel empty");
     }
+
+    // values far past the sliders but still allowed, which mustn't send a render out of bounds
+    static void extreme_values()
+    {
+        struct flare_case
+        {
+            double widths;
+            double length;
+            double rays;
+            double rotate;
+        };
+        const core::buffer src = card(192, 108);
+        const core::effect& flare = *effects::catalog::find("f_lensflare");
+        // elements wider than an int holds, then more rays and turns than a float counts
+        for (const flare_case& c : {flare_case{1e6, 1e6, 1.0, 0.0}, flare_case{1.0, 20.0, 667475.0, 802320.0},
+                                    flare_case{1.0, 20.0, 548690.7625, -116.2343648}})
+        {
+            core::param_values values(flare.params);
+            constexpr double SUN = 4.0;
+            set(flare, values, "lens", SUN);
+            set(flare, values, "scale_widths", c.widths);
+            set(flare, values, "rays_length", c.length);
+            set(flare, values, "rays_num_scale", c.rays);
+            set(flare, values, "rays_rotate", c.rotate);
+            // a render window starting right of 0
+            const core::buffer out(core::rect{96, 0, 192, 108}, 4);
+            core::render_args args;
+            args.src = src.view();
+            args.dst = out.view();
+            args.params = &values;
+            args.geometry = centered_frame(192, 108);
+            flare.render(args);
+            check(std::ranges::all_of(floats(out.view()), [](float v) { return core::finite(v); }),
+                  "f_lensflare renders extreme sizes and ray counts");
+        }
+
+        // a blur of any width leaves a flat picture as it is
+        const core::buffer flat = solid(core::rect{0, 0, 60, 38}, 0.5f);
+        const run_result blurred = run("f_zblur", flat.view(), [](const core::effect& fx, core::param_values& v) {
+            set(fx, v, "focal_depth", -1e6);
+            set(fx, v, "blur_rel_y", 1e6);
+            set(fx, v, "width_rel_far", 20.0);
+        });
+        check(blurred.max_diff < 1e-3, std::format("f_zblur keeps a flat picture (off by {})", blurred.max_diff));
+    }
+
+    // images with one side of zero length
+    static void flat_images()
+    {
+        const core::buffer src = card(60, 40);
+        const auto render = [&](std::string_view name, const core::image& from, const core::image& lens) {
+            const core::effect& fx = *effects::catalog::find(name);
+            const core::param_values values(fx.params);
+            const core::buffer out = solid(src.view().bounds, 1e4f);
+            core::render_args args;
+            args.src = from;
+            args.dst = out.view();
+            args.params = &values;
+            args.geometry = centered_frame(60, 40);
+            args.background = &lens;
+            fx.render(args);
+            return core::buffer::copy_of(out.view());
+        };
+        for (const core::rect& none : {core::rect{0, 20, 60, 20}, core::rect{30, 0, 30, 40}})
+        {
+            const core::buffer empty(none, 4);
+            for (const std::string_view name : {"f_distort", "f_distortblur", "f_distortchroma", "f_distortrgb"})
+            {
+                const core::buffer out = render(name, src.view(), empty.view());
+                check(std::ranges::equal(floats(out.view()), floats(src.view()),
+                                         [](float a, float b) { return std::abs(a - b) < 1e-3f; }),
+                      std::format("{} distorts nothing by an empty lens", name));
+            }
+            const core::buffer out = render("f_glowaura", empty.view(), empty.view());
+            check(std::ranges::all_of(floats(out.view()), [](float v) { return v == 0.0f; }),
+                  "f_glowaura of nothing is nothing");
+        }
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -2762,5 +2840,7 @@ int main()
     functional_fx_suite::tests::effects_test::wild_pixels();
     functional_fx_suite::tests::effects_test::negative_defocus_widths();
     functional_fx_suite::tests::effects_test::shifts_short_of_half();
+    functional_fx_suite::tests::effects_test::extreme_values();
+    functional_fx_suite::tests::effects_test::flat_images();
     return functional_fx_suite::tests::finish("");
 }

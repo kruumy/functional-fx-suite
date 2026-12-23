@@ -1,5 +1,6 @@
 #include "core/flare.hpp"
 #include "core/fastmath.hpp"
+#include "core/finite.hpp"
 #include "core/memory.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
@@ -427,7 +428,9 @@ namespace functional_fx_suite::core::flare
         }
         case kind::star: {
             const auto rays = static_cast<float>(p.rays);
-            const auto turn = static_cast<float>(p.rotate / (2.0 * std::numbers::pi));
+            // whole turns are left out: with many rays they would use up the precision of the ray's number
+            const double turns = p.rotate / (2.0 * std::numbers::pi);
+            const auto turn = static_cast<float>(turns - std::floor(turns));
             const float* inv_length = p.inv_lengths.data();
             for (int i = 0; i < n; ++i)
             {
@@ -437,8 +440,9 @@ namespace functional_fx_suite::core::flare
                 const float j = std::floor(a + 0.5f);
                 // turns off the nearest ray, at most half of one with a single ray
                 const float delta = (a - j) / rays;
-                const float index = j - (rays * std::floor(j / rays));
-                const float along = std::max(0.0f, 1.0f - (r * inv_length[static_cast<int>(index)]));
+                // past 2^24 rays rounding can still land beside the table
+                const int ray = std::clamp(static_cast<int>(j - (rays * std::floor(j / rays))), 0, p.rays);
+                const float along = std::max(0.0f, 1.0f - (r * inv_length[ray]));
                 const float across = std::max(0.0f, 1.0f - (std::abs(fastmath::sin_reduced(delta)) * r * inv_width));
                 const float value = along * along * across;
                 v[i] = std::abs(delta) >= 0.25f ? 0.0f : value;
@@ -476,6 +480,10 @@ namespace functional_fx_suite::core::flare
             placed p{.e = &e};
             p.cx = s.pivot_x + (e.position * (s.hotspot_x - s.pivot_x));
             p.cy = s.pivot_y + (e.position * (s.hotspot_y - s.pivot_y));
+            if (!finite(p.cx) || !finite(p.cy))
+            {
+                continue;
+            }
             double size = e.size * s.unit * s.width_scale;
             const color::rgb* steer = &s.other_color;
             p.rotate = e.rotate * std::numbers::pi / 180.0;
@@ -535,8 +543,12 @@ namespace functional_fx_suite::core::flare
                     {
                         continue;
                     }
-                    const int x0 = std::max(b.x0, static_cast<int>(std::floor(p.cx - p.reach_x)));
-                    const int x1 = std::min(b.x1, static_cast<int>(std::ceil(p.cx + p.reach_x)) + 1);
+                    // an element can reach further than an int holds
+                    const auto column = [&b](double x) {
+                        return static_cast<int>(std::clamp(x, static_cast<double>(b.x0), static_cast<double>(b.x1)));
+                    };
+                    const int x0 = column(std::floor(p.cx - p.reach_x));
+                    const int x1 = column(std::ceil(p.cx + p.reach_x) + 1.0);
                     const int n = x1 - x0;
                     if (n <= 0)
                     {

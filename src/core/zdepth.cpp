@@ -229,7 +229,7 @@ namespace functional_fx_suite::core::zdepth
             return in;
         }
         // rows the needed ones don't see can be left out, which moves the blur's edges out of reach
-        const int reach = blur::reach(amount_y);
+        const int reach = std::min(blur::reach(amount_y), out.bounds.height());
         const int y0 = std::max(out.bounds.y0, y_begin - reach);
         const int y1 = std::min(out.bounds.y1, y_end + reach);
         const image part{out.at(out.bounds.x0, y0), rect{out.bounds.x0, y0, out.bounds.x1, y1}, out.stride,

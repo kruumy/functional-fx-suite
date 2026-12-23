@@ -136,7 +136,7 @@ namespace functional_fx_suite::effects::glowaura
             gain[c] = static_cast<float>(brightness * color[c]);
         }
         const int w = b.width();
-        core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+        core::parallel::for_range(b.y0, b.empty() ? b.y0 : b.y1, [&](int y_begin, int y_end) {
             const core::memory::scratch<float> work(static_cast<std::size_t>(w) * 6);
             float* gx = work.data();
             float* gy = gx + w;

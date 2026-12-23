@@ -56,7 +56,7 @@ namespace functional_fx_suite::core::warp
         const rect& b = lens.bounds;
         // the columns with a neighbour on either side
         const int x0 = std::clamp(b.x0 + 1, area.x0, area.x1);
-        const int x1 = std::clamp(b.x1 - 1, x0, area.x1);
+        const int x1 = b.empty() ? x0 : std::clamp(b.x1 - 1, x0, area.x1);
         parallel::for_range(area.y0, area.y1, [&](int y_begin, int y_end) {
             for (int y = y_begin; y < y_end; ++y)
             {
