@@ -2,7 +2,7 @@
 #include "core/color.hpp"
 #include "core/edges.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 
@@ -63,28 +63,36 @@ namespace functional_fx_suite::effects::edgedetect
         const core::param_values& v = *args.params;
         const auto mode = static_cast<style>(v.choice(p::style));
         const std::array weight{v.scalar_f(p::weight_red), v.scalar_f(p::weight_green), v.scalar_f(p::weight_blue)};
-        const core::buffer straight = core::edges::straight_rgb(args.src);
-        const core::image& s = straight.view();
-
+        const core::rect& b = args.src.bounds;
         // what the edges are found in: weighted rgb, its difference from gray, or its monochrome
-        core::buffer input(s.bounds, mode == style::mono ? 1 : 3);
+        const core::buffer input = core::buffer::uninitialized(b, mode == style::mono ? 1 : 3);
         const core::image& in = input.view();
-        core::parallel::for_range(s.bounds.y0, s.bounds.y1, [&](int y_begin, int y_end) {
-            for (int y = y_begin; y < y_end; ++y)
+        core::rows::each(b, [&](int y) {
+            const float* s = args.src.at(b.x0, y);
+            float* d = in.at(b.x0, y);
+            const float gray = mode == style::chroma ? 1.0f / 3.0f : 0.0f;
+            const auto weighted = [&](int x) {
+                const float* c = s + (static_cast<std::ptrdiff_t>(x) * 4);
+                const float inv = c[3] > 0.0f ? 1.0f / c[3] : 0.0f;
+                const float ave = (c[0] + c[1] + c[2]) * inv * gray;
+                return core::color::rgb{((c[0] * inv) - ave) * weight[0], ((c[1] * inv) - ave) * weight[1],
+                                        ((c[2] * inv) - ave) * weight[2]};
+            };
+            if (mode == style::mono)
             {
-                for (int x = s.bounds.x0; x < s.bounds.x1; ++x)
+                for (int x = 0; x < b.width(); ++x)
                 {
-                    const float* c = s.at(x, y);
-                    float* d = in.at(x, y);
-                    const float ave = mode == style::chroma ? (c[0] + c[1] + c[2]) / 3.0f : 0.0f;
-                    const std::array w{(c[0] - ave) * weight[0], (c[1] - ave) * weight[1], (c[2] - ave) * weight[2]};
-                    if (mode == style::mono)
-                    {
-                        d[0] = core::color::luma(w[0], w[1], w[2]);
-                        continue;
-                    }
-                    std::ranges::copy(w, d);
+                    const core::color::rgb w = weighted(x);
+                    d[x] = core::color::luma(w[0], w[1], w[2]);
                 }
+                return;
+            }
+            for (int x = 0; x < b.width(); ++x)
+            {
+                const core::color::rgb w = weighted(x);
+                d[x * 3] = w[0];
+                d[(x * 3) + 1] = w[1];
+                d[(x * 3) + 2] = w[2];
             }
         });
         const double smooth = v.scalar(p::edge_smooth);
@@ -94,44 +102,50 @@ namespace functional_fx_suite::effects::edgedetect
         const float threshold = v.scalar_f(p::threshold);
         const float saturation = v.scalar_f(p::saturation);
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
-            for (int y = y_begin; y < y_end; ++y)
-            {
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
+        const core::rect part = core::rows::clear_outside(dst, b);
+        core::rows::each(part, [&](int y) {
+            const float* e = edges.view().at(part.x0, y);
+            const float* s = args.src.at(part.x0, y);
+            float* d = dst.at(part.x0, y);
+            const auto write = [&](const auto& color) {
+                for (int x = 0; x < part.width(); ++x)
                 {
-                    float* d = dst.at(x, y);
-                    if (!args.src.bounds.contains(x, y))
-                    {
-                        std::fill_n(d, 4, 0.0f);
-                        continue;
-                    }
-                    const float* e = edges.view().at(x, y);
-                    core::color::rgb out{};
-                    switch (mode)
-                    {
-                    case style::rgb:
-                        out = core::color::sat_scale({e[0], e[1], e[2]}, saturation);
-                        std::ranges::for_each(out, [threshold](float& c) { c -= threshold; });
-                        break;
-                    case style::chroma: {
-                        const core::color::rgb above{std::max(e[0] - threshold, 0.0f), std::max(e[1] - threshold, 0.0f),
-                                                     std::max(e[2] - threshold, 0.0f)};
-                        const float ave = (above[0] + above[1] + above[2]) / 3.0f;
-                        std::ranges::transform(above, out.begin(),
-                                               [&](float c) { return core::color::lerp(ave, c, saturation); });
-                        break;
-                    }
-                    case style::mono:
-                        out.fill(e[0] - threshold);
-                        break;
-                    }
-                    const float a = args.src.at(x, y)[3];
-                    std::ranges::transform(out, d, [a](float c) { return c * a; });
-                    d[3] = a;
+                    const float a = s[(x * 4) + 3];
+                    const core::color::rgb out = color(x);
+                    d[x * 4] = out[0] * a;
+                    d[(x * 4) + 1] = out[1] * a;
+                    d[(x * 4) + 2] = out[2] * a;
+                    d[(x * 4) + 3] = a;
                 }
+            };
+            switch (mode)
+            {
+            case style::rgb:
+                write([&](int x) {
+                    const core::color::rgb c =
+                        core::color::sat_scale({e[x * 3], e[(x * 3) + 1], e[(x * 3) + 2]}, saturation);
+                    return core::color::rgb{c[0] - threshold, c[1] - threshold, c[2] - threshold};
+                });
+                break;
+            case style::chroma:
+                write([&](int x) {
+                    const float r = std::max(e[x * 3] - threshold, 0.0f);
+                    const float g = std::max(e[(x * 3) + 1] - threshold, 0.0f);
+                    const float bl = std::max(e[(x * 3) + 2] - threshold, 0.0f);
+                    const float ave = (r + g + bl) / 3.0f;
+                    return core::color::rgb{core::color::lerp(ave, r, saturation),
+                                            core::color::lerp(ave, g, saturation),
+                                            core::color::lerp(ave, bl, saturation)};
+                });
+                break;
+            case style::mono:
+                write([&](int x) {
+                    const float c = e[x] - threshold;
+                    return core::color::rgb{c, c, c};
+                });
+                break;
             }
         });
-
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),
                           v.toggle(p::invert_mask));
     }

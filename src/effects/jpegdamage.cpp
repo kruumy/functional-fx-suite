@@ -1,11 +1,15 @@
 #include "effects/jpegdamage.hpp"
 #include "core/color.hpp"
 #include "core/mask.hpp"
+#include "core/memory.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
+#include "core/rows.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <numbers>
 #include <vector>
 
@@ -79,6 +83,7 @@ namespace functional_fx_suite::effects::jpegdamage
 
     static constexpr int N = 8;
     using block = std::array<float, N * N>;
+    using core::simd::f8;
 
     // quantization tables from the JPEG standard (ITU-T T.81 annex K), row-major by vertical frequency
     static constexpr block LUMA_TABLE{16, 11, 10, 16, 24,  40,  51,  61,  12, 12, 14, 19, 26,  58,  60,  55,
@@ -109,34 +114,33 @@ namespace functional_fx_suite::effects::jpegdamage
     }
 
     // out = B * in * B^T (forward) or B^T * in * B (inverse)
-    static block transform(const block& in, bool inverse)
+    FFX_INLINE static block transform(const block& in, bool inverse)
     {
         const block& b = basis();
-        block tmp{};
-        block out{};
+        // rows of the transform as vectors: a row of the product is the sum of the other's rows times its values
+        core::simd::array<f8, N> left;
+        core::simd::array<f8, N> right;
+        core::simd::array<f8, N> rows;
         for (int i = 0; i < N; ++i)
         {
-            for (int j = 0; j < N; ++j)
-            {
-                float sum = 0.0f;
-                for (int k = 0; k < N; ++k)
-                {
-                    sum += (inverse ? b[k * N + i] : b[i * N + k]) * in[k * N + j];
-                }
-                tmp[i * N + j] = sum;
-            }
+            left[i] = right[i] = core::simd::load8(b.data() + (static_cast<std::ptrdiff_t>(i) * N));
+            rows[i] = core::simd::load8(in.data() + (static_cast<std::ptrdiff_t>(i) * N));
         }
+        core::simd::transpose8(inverse ? left : right);
+        block out;
         for (int i = 0; i < N; ++i)
         {
-            for (int j = 0; j < N; ++j)
+            f8 half{};
+            for (int k = 0; k < N; ++k)
             {
-                float sum = 0.0f;
-                for (int k = 0; k < N; ++k)
-                {
-                    sum += tmp[i * N + k] * (inverse ? b[k * N + j] : b[j * N + k]);
-                }
-                out[i * N + j] = sum;
+                half += rows[k] * left[i][k];
             }
+            f8 whole{};
+            for (int k = 0; k < N; ++k)
+            {
+                whole += right[k] * half[k];
+            }
+            core::simd::store8(out.data() + (static_cast<std::ptrdiff_t>(i) * N), whole);
         }
         return out;
     }
@@ -261,46 +265,73 @@ namespace functional_fx_suite::effects::jpegdamage
         }
 
         // straight rgb averaged per cell, as JFIF YCbCr on a 0..255 scale (edge cells repeat to fill the last block)
-        core::buffer coded(core::rect{0, 0, bw * N, bh * N}, 3);
+        const core::buffer coded = core::buffer::uninitialized(core::rect{0, 0, bw * N, bh * N}, 3);
         const core::image& g = coded.view();
+        // the pixels of cell i along a side, from the source's edge
+        struct span
+        {
+            int begin;
+            int end;
+        };
+        const auto cells = [](int count, double size, int pixels) {
+            std::vector<span> out(static_cast<std::size_t>(count));
+            for (int i = 0; i < count; ++i)
+            {
+                const int begin = std::min(static_cast<int>(i * size), pixels - 1);
+                out[static_cast<std::size_t>(i)] = {
+                    begin, std::max(begin + 1, std::min(pixels, static_cast<int>((i + 1) * size)))};
+            }
+            return out;
+        };
+        const std::vector<span> columns = cells(gw, cell_x, src.bounds.width());
+        const std::vector<span> lines = cells(gh, cell_y, src.bounds.height());
         core::parallel::for_range(0, bh * N, [&](int y_begin, int y_end) {
+            const int w = src.bounds.width();
+            const core::memory::scratch<float> sums(static_cast<std::size_t>(w) * 3);
             for (int gy = y_begin; gy < y_end; ++gy)
             {
-                const int cy = std::min(gy, gh - 1);
-                const int y0 = src.bounds.y0 + static_cast<int>(cy * cell_y);
-                const int y1 =
-                    std::max(y0 + 1, std::min(src.bounds.y1, src.bounds.y0 + static_cast<int>((cy + 1) * cell_y)));
-                for (int gx = 0; gx < bw * N; ++gx)
+                const span& line = lines[static_cast<std::size_t>(std::min(gy, gh - 1))];
+                std::fill_n(sums.data(), static_cast<std::ptrdiff_t>(w) * 3, 0.0f);
+                for (int y = line.begin; y < line.end; ++y)
                 {
-                    const int cx = std::min(gx, gw - 1);
-                    const int x0 = src.bounds.x0 + static_cast<int>(cx * cell_x);
-                    const int x1 =
-                        std::max(x0 + 1, std::min(src.bounds.x1, src.bounds.x0 + static_cast<int>((cx + 1) * cell_x)));
-                    std::array<double, 3> sum{};
-                    for (int y = y0; y < y1; ++y)
+                    const float* px = src.at(src.bounds.x0, src.bounds.y0 + y);
+                    float* sum = sums.data();
+                    for (int x = 0; x < w; ++x)
                     {
-                        for (int x = x0; x < x1; ++x)
-                        {
-                            const float* px = src.at(x, y);
-                            const float inv = px[3] > 0.0f ? 1.0f / px[3] : 0.0f;
-                            for (int c = 0; c < 3; ++c)
-                            {
-                                sum[c] += px[c] * inv;
-                            }
-                        }
+                        const float a = px[(x * 4) + 3];
+                        const float inv = a > 0.0f ? 1.0f / a : 0.0f;
+                        sum[x * 3] += px[x * 4] * inv;
+                        sum[(x * 3) + 1] += px[(x * 4) + 1] * inv;
+                        sum[(x * 3) + 2] += px[(x * 4) + 2] * inv;
                     }
-                    const double n = static_cast<double>(y1 - y0) * (x1 - x0) / 255.0;
-                    const double r = sum[0] / n;
-                    const double gr = sum[1] / n;
-                    const double b = sum[2] / n;
-                    float* d = g.at(gx, gy);
-                    d[0] = static_cast<float>(0.299 * r + 0.587 * gr + 0.114 * b);
-                    d[1] = static_cast<float>(-0.168736 * r - 0.331264 * gr + 0.5 * b);
-                    d[2] = static_cast<float>(0.5 * r - 0.418688 * gr - 0.081312 * b);
+                }
+                float* d = g.at(0, gy);
+                for (int gx = 0; gx < gw; ++gx, d += 3)
+                {
+                    const span& column = columns[static_cast<std::size_t>(gx)];
+                    std::array<float, 3> sum{};
+                    for (int x = column.begin; x < column.end; ++x)
+                    {
+                        const float* px = sums.data() + (static_cast<std::ptrdiff_t>(x) * 3);
+                        sum[0] += px[0];
+                        sum[1] += px[1];
+                        sum[2] += px[2];
+                    }
+                    const float k = 255.0f / (static_cast<float>(line.end - line.begin) *
+                                              static_cast<float>(column.end - column.begin));
+                    const float r = sum[0] * k;
+                    const float gr = sum[1] * k;
+                    const float b = sum[2] * k;
+                    d[0] = (0.299f * r) + (0.587f * gr) + (0.114f * b);
+                    d[1] = (-0.168736f * r) - (0.331264f * gr) + (0.5f * b);
+                    d[2] = (0.5f * r) - (0.418688f * gr) - (0.081312f * b);
+                }
+                for (int gx = gw; gx < bw * N; ++gx, d += 3)
+                {
+                    std::copy_n(d - 3, 3, d);
                 }
             }
         });
-
         const std::vector<damage> errors = plan_damage(s, bw * bh);
         core::parallel::for_range(0, bh, [&](int by_begin, int by_end) {
             for (int by = by_begin; by < by_end; ++by)
@@ -310,16 +341,23 @@ namespace functional_fx_suite::effects::jpegdamage
                     const damage& e = errors[static_cast<std::size_t>(by) * bw + bx];
                     for (int c = 0; c < 3; ++c)
                     {
-                        block pixels{};
-                        for (int i = 0; i < N * N; ++i)
+                        block pixels;
+                        const float middle = c == 0 ? 128.0f : 0.0f;
+                        float* corner = g.at(bx * N, by * N) + c;
+                        for (int j = 0; j < N; ++j)
                         {
-                            pixels[i] = g.at(bx * N + i % N, by * N + i / N)[c] - (c == 0 ? 128.0f : 0.0f);
+                            for (int i = 0; i < N; ++i)
+                            {
+                                pixels[(j * N) + i] = corner[(j * g.stride) + (i * 3)] - middle;
+                            }
                         }
                         block coef = transform(pixels, false);
                         for (int i = 0; i < N * N; ++i)
                         {
                             const float step = s.steps[c][i];
-                            coef[i] = step > 0.0f ? std::round(coef[i] / step) * step : coef[i];
+                            const float by_step = step > 0.0f ? 1.0f / step : 0.0f;
+                            const float whole = std::floor((std::abs(coef[i]) * by_step) + 0.5f) * step;
+                            coef[i] = step > 0.0f ? std::copysign(whole, coef[i]) : coef[i];
                         }
                         coef[0] += e.dc[c] * N;
                         // a few wrong low-frequency coefficients give the striped look of a misdecoded block
@@ -337,9 +375,12 @@ namespace functional_fx_suite::effects::jpegdamage
                                        AC_RANGE * N;
                         }
                         pixels = transform(coef, true);
-                        for (int i = 0; i < N * N; ++i)
+                        for (int j = 0; j < N; ++j)
                         {
-                            g.at(bx * N + i % N, by * N + i / N)[c] = pixels[i] + (c == 0 ? 128.0f : 0.0f);
+                            for (int i = 0; i < N; ++i)
+                            {
+                                corner[(j * g.stride) + (i * 3)] = pixels[(j * N) + i] + middle;
+                            }
                         }
                     }
                 }
@@ -352,26 +393,35 @@ namespace functional_fx_suite::effects::jpegdamage
         const float darks = v.scalar_f(p::offset_darks);
         const float gain = (lights < 0.0f ? -1.0f : 1.0f) * std::max(0.0f, std::abs(lights) - darks);
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!src.bounds.contains(x, y))
+        const core::rect in = core::rows::clear_outside(dst, src.bounds);
+        // where each column's cell is in a row
+        std::vector<int> cell(static_cast<std::size_t>(in.width()));
+        for (int x = 0; x < in.width(); ++x)
+        {
+            cell[static_cast<std::size_t>(x)] =
+                std::min(gw - 1, static_cast<int>((in.x0 + x - src.bounds.x0) / cell_x)) * 3;
+        }
+        core::rows::each(in, [&](int y) {
+            const float* coded_row = g.at(0, std::min(gh - 1, static_cast<int>((y - src.bounds.y0) / cell_y)));
+            const float* s = src.at(in.x0, y);
+            float* d = dst.at(in.x0, y);
+            const int* from = cell.data();
+            for (int x = 0; x < in.width(); ++x)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
+                const float* ycc = coded_row + from[x];
+                constexpr float INV_255 = 1.0f / 255.0f;
+                const core::color::rgb c =
+                    core::color::sat_scale({(ycc[0] + (1.402f * ycc[2])) * INV_255,
+                                            (ycc[0] - (0.344136f * ycc[1]) - (0.714136f * ycc[2])) * INV_255,
+                                            (ycc[0] + (1.772f * ycc[1])) * INV_255},
+                                           saturation);
+                const float a = s[(x * 4) + 3];
+                d[x * 4] = ((c[0] * gain) + darks) * a;
+                d[(x * 4) + 1] = ((c[1] * gain) + darks) * a;
+                d[(x * 4) + 2] = ((c[2] * gain) + darks) * a;
+                d[(x * 4) + 3] = a;
             }
-            const int gx = std::min(gw - 1, static_cast<int>((x - src.bounds.x0) / cell_x));
-            const int gy = std::min(gh - 1, static_cast<int>((y - src.bounds.y0) / cell_y));
-            const float* ycc = g.at(gx, gy);
-            constexpr float INV_255 = 1.0f / 255.0f;
-            const core::color::rgb rgb{(ycc[0] + 1.402f * ycc[2]) * INV_255,
-                                       (ycc[0] - 0.344136f * ycc[1] - 0.714136f * ycc[2]) * INV_255,
-                                       (ycc[0] + 1.772f * ycc[1]) * INV_255};
-            const core::color::rgb out = core::color::sat_scale(rgb, saturation);
-            const float a = src.at(x, y)[3];
-            std::ranges::transform(out, d, [&](float c) { return (c * gain + darks) * a; });
-            d[3] = a;
         });
-
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),
                           v.toggle(p::invert_mask));
     }

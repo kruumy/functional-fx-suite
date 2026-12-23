@@ -1,15 +1,25 @@
 #pragma once
 
+#include "core/cpu.hpp"
 #include "core/rect.hpp"
 #include <algorithm>
 #include <concepts>
-#include <future>
-#include <thread>
-#include <vector>
+#include <type_traits>
 
 namespace functional_fx_suite::core::parallel
 {
-    // runs fn(begin, end) over [first, last) split into chunks across hardware threads
+    // threads a pass is spread over, the calling one included
+    [[nodiscard]] int threads();
+
+    // runs fn(context, i) once for each i in [0, count) on this thread and the pool, and returns when all are done,
+    // rethrowing the first exception. Re-entrant: renders on several host threads share the pool, and a call from
+    // inside fn works too.
+    void run(int count, void (*fn)(void* context, int i), void* context);
+
+    // joins the pool's threads, which would otherwise run on into an unloaded plugin; the next run() starts new ones
+    void shutdown();
+
+    // runs fn(begin, end) over [first, last) split into chunks across hardware threads, with AVX2 where supported
     template <std::invocable<int, int> Fn> void for_range(int first, int last, Fn&& fn)
     {
         const int count = last - first;
@@ -17,33 +27,29 @@ namespace functional_fx_suite::core::parallel
         {
             return;
         }
-        const int threads = std::min<int>(count, std::max(1U, std::thread::hardware_concurrency()));
-        if (threads == 1)
+        struct job
         {
-            fn(first, last);
-            return;
-        }
-        // more chunks than threads keeps uneven rows (rays near the centre) balanced
-        const int chunks = std::min(count, threads * 4);
-        const auto chunk_begin = [&](int c) {
-            return first + static_cast<int>(static_cast<long long>(count) * c / chunks);
-        };
-        const auto run_strided = [&](int t) {
-            for (int c = t; c < chunks; c += threads)
+            std::remove_reference_t<Fn>* fn;
+            int first;
+            int count;
+            int chunks;
+
+            [[nodiscard]] int begin(int c) const
             {
-                fn(chunk_begin(c), chunk_begin(c + 1));
+                return first + static_cast<int>(static_cast<long long>(count) * c / chunks);
             }
         };
-        std::vector<std::future<void>> pending;
-        pending.reserve(threads - 1);
-        for (int t = 1; t < threads; ++t)
-        {
-            pending.push_back(std::async(std::launch::async, run_strided, t));
-        }
-        run_strided(0);
-        // get() rethrows worker exceptions; wait first so no worker outlives this frame
-        std::ranges::for_each(pending, [](std::future<void>& f) { f.wait(); });
-        std::ranges::for_each(pending, [](std::future<void>& f) { f.get(); });
+        // more chunks than threads keeps uneven rows (rays near the centre) balanced
+        constexpr int CHUNKS_PER_THREAD = 4;
+        const int n = threads();
+        job j{&fn, first, count, n == 1 ? 1 : std::min(count, n * CHUNKS_PER_THREAD)};
+        run(
+            j.chunks,
+            [](void* context, int c) {
+                const job& own = *static_cast<const job*>(context);
+                cpu::wide(*own.fn, own.begin(c), own.begin(c + 1));
+            },
+            &j);
     }
 
     // runs fn(x, y) over every pixel of `area`, rows in parallel
@@ -54,7 +60,7 @@ namespace functional_fx_suite::core::parallel
             {
                 for (int x = area.x0; x < area.x1; ++x)
                 {
-                    fn(x, y);
+                    FFX_INLINED fn(x, y);
                 }
             }
         });

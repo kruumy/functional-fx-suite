@@ -1,8 +1,9 @@
 #include "effects/ultraglow.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/glow.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -130,50 +131,49 @@ namespace functional_fx_suite::effects::ultraglow
 
     using core::glow::rgb;
 
-    static float matte_luma(const core::image* matte, int x, int y)
-    {
-        if (matte == nullptr || !matte->bounds.contains(x, y))
-        {
-            return 1.0f;
-        }
-        const float* m = matte->at(x, y);
-        return core::color::luma(m[0], m[1], m[2]);
-    }
-
     // edges: gradient magnitude of the pre-blurred source,
     // scaled by the derivative width, minus Edge Thin; combined with the source by Edge Combine
     static void edges(const core::render_args& args, const core::image& s, const core::image* matte)
     {
         const core::param_values& v = *args.params;
-        const core::buffer blurred = core::buffer::copy_of(s);
+        const core::rect& b = s.bounds;
+        const core::buffer blurred = core::buffer::uninitialized(b, 4);
         const core::image& e = blurred.view();
         const double smooth = core::blur::amount_px(v.scalar(p::edge_smooth), args.geometry);
-        core::blur::gaussian(e, smooth, smooth);
+        core::blur::gaussian(s, e, smooth, smooth, core::blur::edge::transparent, 3);
         constexpr double DERIVATIVE_OFFSET = 0.1;
         const auto scale =
             static_cast<float>(core::blur::amount_px(v.scalar(p::edge_smooth) + DERIVATIVE_OFFSET, args.geometry));
         const auto thin = v.scalar_f(p::edge_thin);
         const bool fill = v.toggle(p::edge_fill);
         const int mode = v.choice(p::edge_combine);
-        const core::rect& b = e.bounds;
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const auto at = [&](int px, int py, int c) {
-                return e.at(std::clamp(px, b.x0, b.x1 - 1), std::clamp(py, b.y0, b.y1 - 1))[c];
-            };
-            float* d = s.at(x, y);
-            std::array<float, 4> edge{};
-            for (int c = 0; c < 3; ++c)
+        const int w = b.width();
+        core::rows::each(b, [&](int y) {
+            const float* row = e.at(b.x0, y);
+            const float* up = e.at(b.x0, std::max(y - 1, b.y0));
+            const float* down = e.at(b.x0, std::min(y + 1, b.y1 - 1));
+            // a matte from mask::build covers the source
+            const float* m = matte != nullptr ? matte->at(b.x0, y) : nullptr;
+            float* d = s.at(b.x0, y);
+            for (int x = 0; x < w; ++x)
             {
-                const float gx = (at(x + 1, y, c) - at(x - 1, y, c)) * 0.5f;
-                const float gy = (at(x, y + 1, c) - at(x, y - 1, c)) * 0.5f;
-                edge[c] = std::clamp(std::hypot(gx, gy) * scale - thin, 0.0f, 1.0f);
-            }
-            edge[3] = fill ? d[3] : core::color::luma(edge[0], edge[1], edge[2]);
-            const float m = matte_luma(matte, x, y);
-            for (int c = 0; c < 4; ++c)
-            {
-                const float edged = core::color::lerp(d[c], edge[c], m);
-                d[c] = mode >= 2 ? edged : mode == 1 ? edged + d[c] : core::color::screen_super(edged, d[c]);
+                const float* left = row + (static_cast<std::ptrdiff_t>(std::max(x - 1, 0)) * 4);
+                const float* right = row + (static_cast<std::ptrdiff_t>(std::min(x + 1, w - 1)) * 4);
+                std::array<float, 4> edge{};
+                for (int c = 0; c < 3; ++c)
+                {
+                    const float gx = (right[c] - left[c]) * 0.5f;
+                    const float gy = (down[(x * 4) + c] - up[(x * 4) + c]) * 0.5f;
+                    edge[c] = std::clamp((core::fastmath::hypot(gx, gy) * scale) - thin, 0.0f, 1.0f);
+                }
+                edge[3] = fill ? d[3] : core::color::luma(edge[0], edge[1], edge[2]);
+                const float amount = m != nullptr ? core::color::luma(m[x * 3], m[(x * 3) + 1], m[(x * 3) + 2]) : 1.0f;
+                for (int c = 0; c < 4; ++c)
+                {
+                    const float edged = core::color::lerp(d[c], edge[c], amount);
+                    d[c] = mode >= 2 ? edged : mode == 1 ? edged + d[c] : core::color::screen_super(edged, d[c]);
+                }
+                d += 4;
             }
         });
     }
@@ -211,21 +211,24 @@ namespace functional_fx_suite::effects::ultraglow
         const auto lights = v.scalar_f(p::atmosphere_lights);
         const auto darks = v.scalar_f(p::atmosphere_darks);
         const auto mode = static_cast<core::glow::combine>(v.choice(p::combine));
-        core::parallel::for_pixels(s.bounds, [&](int x, int y) {
-            const float tex = atm.at(args.geometry.to_nx(x + 0.5), args.geometry.to_ny(y + 0.5));
-            if (tex <= 0.0f)
+        core::glow::each_row(atm, s.bounds, args.geometry, [&](int y, const float* texture) {
+            float* d = s.at(s.bounds.x0, y);
+            for (int x = 0; x < s.bounds.width(); ++x, d += 4)
             {
-                return;
+                const float tex = texture[x];
+                if (tex <= 0.0f)
+                {
+                    continue;
+                }
+                const float l = core::color::luma(std::min(d[0], 1.0f), std::min(d[1], 1.0f), std::min(d[2], 1.0f));
+                const float a = static_cast<float>(atm.amp) * l;
+                const float f = std::clamp(l > 0.0f ? tex / l : 1.0f, 0.0f, 1.0f) * (lights - darks) + darks;
+                for (int c = 0; c < 3; ++c)
+                {
+                    d[c] = layer(mode, a, d[c], f);
+                }
+                d[3] = a + d[3] - a * d[3];
             }
-            float* d = s.at(x, y);
-            const float l = core::color::luma(std::min(d[0], 1.0f), std::min(d[1], 1.0f), std::min(d[2], 1.0f));
-            const float a = static_cast<float>(atm.amp) * l;
-            const float f = std::clamp(l > 0.0f ? tex / l : 1.0f, 0.0f, 1.0f) * (lights - darks) + darks;
-            for (int c = 0; c < 3; ++c)
-            {
-                d[c] = layer(mode, a, d[c], f);
-            }
-            d[3] = a + d[3] - a * d[3];
         });
     }
 
@@ -245,15 +248,17 @@ namespace functional_fx_suite::effects::ultraglow
         const auto pivot = static_cast<float>(b > 0.0 ? PIVOT : 1.0 - PIVOT);
         const auto k = static_cast<float>(gain);
         const double px = core::blur::amount_px(std::abs(b), args.geometry);
-        core::buffer plane(g.bounds, 1);
-        const core::image& pl = plane.view();
-        for (int c = 0; c < 3; ++c)
-        {
-            core::parallel::for_pixels(g.bounds, [&](int x, int y) { *pl.at(x, y) = g.at(x, y)[c]; });
-            core::blur::gaussian(pl, px, px, core::blur::edge::reflect);
-            core::parallel::for_pixels(g.bounds,
-                                       [&](int x, int y) { g.at(x, y)[c] = (*pl.at(x, y) - pivot) * k + pivot; });
-        }
+        core::blur::gaussian(g, g, px, px, core::blur::edge::reflect, 3);
+        core::rows::each(g.bounds, [&](int y) {
+            float* d = g.at(g.bounds.x0, y);
+            for (int x = 0; x < g.bounds.width() * 4; x += 4)
+            {
+                for (int c = 0; c < 3; ++c)
+                {
+                    d[x + c] = ((d[x + c] - pivot) * k) + pivot;
+                }
+            }
+        });
     }
 
     struct pass
@@ -274,12 +279,16 @@ namespace functional_fx_suite::effects::ultraglow
         const core::image& g = out.view();
         if (matte != nullptr)
         {
-            core::parallel::for_pixels(g.bounds, [&](int x, int y) {
-                float* d = g.at(x, y);
-                const float* m = matte->bounds.contains(x, y) ? matte->at(x, y) : nullptr;
-                for (int c = 0; c < 3; ++c)
+            core::rows::each(g.bounds, [&](int y) {
+                float* d = g.at(g.bounds.x0, y);
+                // a matte from mask::build covers the source
+                const float* m = matte->at(g.bounds.x0, y);
+                for (int x = 0; x < g.bounds.width(); ++x)
                 {
-                    d[c] *= m != nullptr ? m[c] : 1.0f;
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        d[(x * 4) + c] *= m[(x * 3) + c];
+                    }
                 }
             });
         }
@@ -312,11 +321,16 @@ namespace functional_fx_suite::effects::ultraglow
     static void texture(const core::render_args& args, const core::image& g, const core::glow::atmosphere& atm,
                         float lights, float darks)
     {
-        core::parallel::for_pixels(g.bounds, [&](int x, int y) {
-            const float tex = atm.at(args.geometry.to_nx(x + 0.5), args.geometry.to_ny(y + 0.5));
-            const float k = (lights - darks) * (tex + darks);
-            float* d = g.at(x, y);
-            std::for_each(d, d + 3, [k](float& c) { c *= k; });
+        core::glow::each_row(atm, g.bounds, args.geometry, [&](int y, const float* tex) {
+            float* d = g.at(g.bounds.x0, y);
+            for (int x = 0; x < g.bounds.width(); ++x)
+            {
+                const float k = (lights - darks) * (tex[x] + darks);
+                for (int c = 0; c < 3; ++c)
+                {
+                    d[(x * 4) + c] *= k;
+                }
+            }
         });
     }
 
@@ -392,12 +406,13 @@ namespace functional_fx_suite::effects::ultraglow
             {
                 // screened onto the glow so far
                 const core::image& g = glow.view();
-                core::parallel::for_pixels(g.bounds, [&](int x, int y) {
-                    float* d = g.at(x, y);
-                    const float* n = stage.view().at(x, y);
-                    for (int c = 0; c < 3; ++c)
+                core::rows::each(g.bounds, [&](int y) {
+                    float* d = g.at(g.bounds.x0, y);
+                    const float* n = stage.view().at(g.bounds.x0, y);
+                    // alpha is rebuilt by the composite
+                    for (int x = 0; x < g.bounds.width() * 4; ++x)
                     {
-                        d[c] = core::color::screen_super(n[c], d[c]);
+                        d[x] = core::color::screen_super(n[x], d[x]);
                     }
                 });
             }

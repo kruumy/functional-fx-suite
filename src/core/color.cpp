@@ -38,7 +38,8 @@ namespace functional_fx_suite::core::color
         const float hue = sextant / 6.0f + turns;
         float h6 = (hue - std::floor(hue)) * 6.0f;
         h6 = h6 >= 6.0f ? 0.0f : h6;
-        const int i = static_cast<int>(h6);
+        // a color that is not finite has no hue
+        const int i = std::clamp(static_cast<int>(h6), 0, 5);
         const float f = h6 - static_cast<float>(i);
         const float p = hi - delta;
         const float q = hi - delta * f;
@@ -59,21 +60,6 @@ namespace functional_fx_suite::core::color
             {
                 o *= scale;
             }
-        }
-        return out;
-    }
-
-    rgb hsv_to_rgb(double hue, double saturation, double value)
-    {
-        const double h6 = (hue - std::floor(hue)) * 6.0;
-        rgb out{};
-        for (int c = 0; c < 3; ++c)
-        {
-            // distance of the hue from this channel's primary (red 0, green 1/3, blue 2/3), in sextants
-            double d = std::abs(h6 - 2.0 * c);
-            d = std::min(d, 6.0 - d);
-            const double pure = std::clamp(2.0 - d, 0.0, 1.0);
-            out[c] = static_cast<float>(value * (1.0 - saturation * (1.0 - pure)));
         }
         return out;
     }

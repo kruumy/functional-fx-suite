@@ -4,10 +4,12 @@
 #include "core/mask.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 
 namespace functional_fx_suite::effects::digitaldamage
 {
@@ -160,7 +162,7 @@ namespace functional_fx_suite::effects::digitaldamage
 
     // a smooth noise value at its centre, summed over octaves
     // a smooth noise value at its centre, summed and spread to -1..1
-    static double block_noise(const block_spec& b, double x, double y, double t, std::uint32_t seed)
+    FFX_INLINE static double block_noise(const block_spec& b, double x, double y, double t, std::uint32_t seed)
     {
         double sum = 0.0;
         double norm = 0.0;
@@ -260,7 +262,7 @@ namespace functional_fx_suite::effects::digitaldamage
             std::array<double, 3> rgb{};
             std::array<double, 3> color{};
         };
-        const auto noise_blocks_at = [&](double x, double y) {
+        const auto noise_blocks_at = [&](double x, double y) FFX_INLINE_LAMBDA {
             noise_blocks n;
             constexpr std::array<double, 3> THRESHOLDS{0.31, 0.36, 0.52};
             const double bigger =
@@ -284,20 +286,21 @@ namespace functional_fx_suite::effects::digitaldamage
         const auto brights_saturation = v.scalar_f(p::brights_saturation);
         const bool brights_invert = v.toggle(p::brights_invert);
         const auto brights_contrast = v.scalar_f(p::brights_contrast);
-        core::buffer stage(src.bounds, 4);
+        const core::buffer stage = core::buffer::uninitialized(src.bounds, 4);
         const core::image& st = stage.view();
         core::parallel::for_range(src.bounds.y0, src.bounds.y1, [&](int y_begin, int y_end) {
             for (int y = y_begin; y < y_end; ++y)
             {
                 const double yy = f.to_ny(y + 0.5) * core::XY_PER_FRAME_UNIT;
                 // bands of rows where a noise along y passes the threshold
+                std::copy_n(src.at(src.bounds.x0, y), static_cast<std::ptrdiff_t>(src.bounds.width()) * 4,
+                            st.at(src.bounds.x0, y));
                 const bool band = brights_on && core::noise::fbm_2d(band_seed, 0.0, yy * band_freq, 4) > band_threshold;
-                for (int x = src.bounds.x0; x < src.bounds.x1; ++x)
+                for (int x = src.bounds.x0; x < src.bounds.x1 && (shift_on || band); ++x)
                 {
                     const double xx = f.to_nx(x + 0.5) * core::XY_PER_FRAME_UNIT;
                     float* d = st.at(x, y);
                     const float* s = src.at(x, y);
-                    std::copy_n(s, 4, d);
                     if (shift_on)
                     {
                         double h = block_noise(shift_spec, xx, yy, t, core::noise::seed_bits(seed + 1.34));
@@ -367,18 +370,19 @@ namespace functional_fx_suite::effects::digitaldamage
         const auto darken = v.scalar_f(p::invert_darken);
 
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+        const core::rect in = core::rows::clear_outside(dst, src.bounds);
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
             for (int y = y_begin; y < y_end; ++y)
             {
                 const double yy = f.to_ny(y + 0.5) * core::XY_PER_FRAME_UNIT;
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
+                if (!pixelate_on && !blocks1 && !blocks2 && !invert_on)
+                {
+                    std::copy_n(st.at(in.x0, y), static_cast<std::ptrdiff_t>(in.width()) * 4, dst.at(in.x0, y));
+                    continue;
+                }
+                for (int x = in.x0; x < in.x1; ++x)
                 {
                     float* d = dst.at(x, y);
-                    if (!src.bounds.contains(x, y))
-                    {
-                        std::fill_n(d, 4, 0.0f);
-                        continue;
-                    }
                     const double xx = f.to_nx(x + 0.5) * core::XY_PER_FRAME_UNIT;
                     std::array<float, 4> c{};
                     std::copy_n(st.at(x, y), 4, c.begin());

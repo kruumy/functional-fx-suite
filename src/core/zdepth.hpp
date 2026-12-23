@@ -49,8 +49,24 @@ namespace functional_fx_suite::core::zdepth
                (d < s.focal_depth ? s.rel_near : s.rel_far);
     }
 
-    // splits src into depth layers evenly spaced over 0..1, defocuses each in place by its distance outside the focus
-    // zone and composites them far to near into args.dst
+    // the largest focus_distance over depths 0..1, either sign: rel_near and rel_far may be negative, and lenses use
+    // the size only
+    [[nodiscard]] inline double widest_focus_distance(const layers& s)
+    {
+        return std::max(std::abs(focus_distance(s, 0.0)), std::abs(focus_distance(s, 1.0)));
+    }
+
+    // defocuses rows [y_begin, y_end) of `in` by its distance outside the focus zone into `out` (same bounds) and
+    // returns `out`, or `in` when there is nothing to do; rows outside that range don't matter
+    using defocus_fn =
+        std::function<const image&(const image& in, const image& out, double out_of_focus, int y_begin, int y_end)>;
+
+    // splits src into depth layers evenly spaced over 0..1, defocuses each and composites them far to near into
+    // args.dst. In Interp mode every layer is src itself.
     void composite(const render_args& args, const image& src, const image& z, const layers& settings,
-                   const std::function<void(const image& layer, double out_of_focus)>& defocus);
+                   const defocus_fn& defocus);
+
+    // a defocus_fn's work with a gaussian blur, edges reflected
+    const image& blur_layer(const image& in, const image& out, double amount_x, double amount_y, int y_begin,
+                            int y_end);
 } // namespace functional_fx_suite::core::zdepth

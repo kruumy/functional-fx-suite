@@ -123,7 +123,7 @@ namespace functional_fx_suite::effects::flowvectors
     }
 
     // the stroke's pixels in rows [y0, y1), antialiased, laid over the premultiplied strokes drawn so far
-    static void draw(const core::image& img, const stroke& s, int y0, int y1)
+    FFX_INLINE static void draw(const core::image& img, const stroke& s, int y0, int y1)
     {
         const double reach = std::max(s.half_a, s.half_b) + 1.0;
         const core::rect& r = img.bounds;
@@ -192,7 +192,7 @@ namespace functional_fx_suite::effects::flowvectors
             const double longest = 4.0 * g.width;
             const core::rect& b = fl.bounds;
 
-            const auto color_of = [&](const vec2& m, double speed, int x, int y) -> core::color::rgb {
+            const auto color_of = [&](const vec2& m, double speed, int x, int y) FFX_INLINE_LAMBDA -> core::color::rgb {
                 const auto t = static_cast<float>(std::min(1.0, speed / speed_range));
                 switch (mode)
                 {
@@ -200,7 +200,7 @@ namespace functional_fx_suite::effects::flowvectors
                     break;
                 case color_mode::direction:
                     // y up, so the hue turns the way the drawn line does on screen
-                    return core::color::hsv_to_rgb(std::atan2(-m[1], m[0]) / (2.0 * std::numbers::pi), 1.0, 1.0);
+                    return core::color::hsv_to_rgb(std::atan2(-m[1], m[0]) / (2.0 * std::numbers::pi), 1.0f, 1.0f);
                 case color_mode::source: {
                     const float* px = src.at(x, y);
                     const float inv = px[3] > 0.0f ? 1.0f / px[3] : 0.0f;
@@ -245,7 +245,7 @@ namespace functional_fx_suite::effects::flowvectors
             else
             {
                 // the grid is pinned to the frame centre, so it holds still when the source bounds change
-                const auto strokes_at = [&](double i, double j, auto&& emit) {
+                const auto strokes_at = [&](double i, double j, auto&& emit) FFX_INLINE_LAMBDA {
                     const vec2 base{g.cx + (i * spacing), g.cy + (j * spacing)};
                     const std::uint32_t h = core::noise::combine(
                         core::noise::combine(seed, static_cast<std::uint32_t>(static_cast<std::int64_t>(i))),
@@ -319,7 +319,7 @@ namespace functional_fx_suite::effects::flowvectors
                         for (int ii = 0; ii < ni; ++ii)
                         {
                             extent& c = points[(static_cast<std::size_t>(jj) * ni) + ii];
-                            strokes_at(i0 + ii, j0 + jj, [&](const stroke& s) {
+                            strokes_at(i0 + ii, j0 + jj, [&](const stroke& s) FFX_INLINE_LAMBDA {
                                 const double grow = std::max(s.half_a, s.half_b) + 1.0;
                                 cover(c, {std::min(s.a[1], s.b[1]) - grow, std::max(s.a[1], s.b[1]) + grow});
                             });
@@ -348,7 +348,8 @@ namespace functional_fx_suite::effects::flowvectors
                             {
                                 if (reaches(points[(static_cast<std::size_t>(jj) * ni) + ii]))
                                 {
-                                    strokes_at(i0 + ii, j0 + jj, [&](const stroke& s) { draw(li, s, y0, y1); });
+                                    strokes_at(i0 + ii, j0 + jj,
+                                               [&](const stroke& s) FFX_INLINE_LAMBDA { draw(li, s, y0, y1); });
                                 }
                             }
                         }

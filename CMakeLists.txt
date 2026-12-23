@@ -40,15 +40,19 @@ add_library(${PROJECT_NAME} STATIC
     src/core/blur.cpp
     src/core/bokeh.cpp
     src/core/color.cpp
+    src/core/cpu.cpp
     src/core/edges.cpp
     src/core/fft.cpp
     src/core/flare.cpp
     src/core/flow.cpp
     src/core/glow.cpp
     src/core/mask.cpp
+    src/core/memory.cpp
     src/core/mip.cpp
-    src/core/retime.cpp
+    src/core/parallel.cpp
     src/core/rays.cpp
+    src/core/resize.cpp
+    src/core/retime.cpp
     src/core/warp.cpp
     src/core/zdepth.cpp
     src/effects/ascii.cpp
@@ -118,28 +122,41 @@ add_library(${PROJECT_NAME} STATIC
     src/effects/zblur.cpp
     src/effects/zdefocus.cpp
 )
+find_package(Threads REQUIRED)
 target_include_directories(${PROJECT_NAME} PUBLIC src)
+target_link_libraries(${PROJECT_NAME} PUBLIC Threads::Threads)
 if(MSVC)
     target_compile_options(${PROJECT_NAME} PUBLIC /W4 /permissive- /utf-8 /fp:fast /EHsc)
 else()
-    target_compile_options(${PROJECT_NAME} PUBLIC -Wall -Wextra -Wpedantic)
+    # the parts of -ffast-math the pixel loops need to vectorize, matching /fp:fast above. Not -ffast-math itself: linked
+    # into a shared library it can switch the host's threads to flushing denormals
+    target_compile_options(${PROJECT_NAME} PUBLIC -Wall -Wextra -Wpedantic -fno-math-errno -fno-trapping-math
+        -fno-signed-zeros -ffinite-math-only -fassociative-math -freciprocal-math -ffp-contract=fast)
 endif()
 
 if(FFX_BUILD_TESTS)
     enable_testing()
     add_executable(fxrender tools/fxrender.cpp)
     target_link_libraries(fxrender PRIVATE ${PROJECT_NAME})
+    add_executable(core_test tests/core_test.cpp)
+    target_link_libraries(core_test PRIVATE ${PROJECT_NAME})
     add_executable(effects_test tests/effects_test.cpp)
     target_link_libraries(effects_test PRIVATE ${PROJECT_NAME})
+    add_executable(fxbench tools/fxbench.cpp)
+    target_link_libraries(fxbench PRIVATE ${PROJECT_NAME})
+    add_test(NAME core_test COMMAND core_test)
     add_test(NAME effects_test COMMAND effects_test)
-    if(APPLE)
-        # std::format of floats needs to_chars, which Apple's libc++ only ships from macOS 13.3;
-        # these never ship, so raise their minimum and leave the plugins at CMAKE_OSX_DEPLOYMENT_TARGET
-        foreach(target fxrender effects_test)
-            target_compile_options(${target} PRIVATE -mmacosx-version-min=13.3)
-            target_link_options(${target} PRIVATE -mmacosx-version-min=13.3)
-        endforeach()
-    endif()
+    # std::format of floats needs to_chars, which Apple's libc++ only ships from macOS 13.3;
+    # these never ship, so raise their minimum and leave the plugins at CMAKE_OSX_DEPLOYMENT_TARGET
+    function(ffx_raise_macos_minimum)
+        if(APPLE)
+            foreach(target ${ARGN})
+                target_compile_options(${target} PRIVATE -mmacosx-version-min=13.3)
+                target_link_options(${target} PRIVATE -mmacosx-version-min=13.3)
+            endforeach()
+        endif()
+    endfunction()
+    ffx_raise_macos_minimum(fxrender fxbench core_test effects_test)
 endif()
 
 # ffx_add_host_test(<host> <system include dirs...>) runs tests/<host>_host_test.cpp on every f_<effect>_<host> plugin
@@ -147,7 +164,8 @@ function(ffx_add_host_test host)
     set(target ${host}_host_test)
     add_executable(${target} tests/${target}.cpp)
     target_include_directories(${target} SYSTEM PRIVATE ${ARGN})
-    target_link_libraries(${target} PRIVATE ${PROJECT_NAME})
+    target_link_libraries(${target} PRIVATE ${PROJECT_NAME} ${CMAKE_DL_LIBS})
+    ffx_raise_macos_minimum(${target})
     list(TRANSFORM FFX_EFFECTS PREPEND "f_" OUTPUT_VARIABLE plugins)
     list(TRANSFORM plugins APPEND "_${host}")
     # building the test builds the plugins it loads, so it never checks stale plugins against a fresh core
@@ -249,7 +267,7 @@ if(FFX_BUILD_OFX)
     foreach(fx IN LISTS FFX_EFFECTS)
         ffx_add_ofx_plugin(${fx})
     endforeach()
-    if(FFX_BUILD_TESTS AND WIN32)
+    if(FFX_BUILD_TESTS)
         ffx_add_host_test(ofx "${openfx_SOURCE_DIR}/include")
     endif()
 endif()

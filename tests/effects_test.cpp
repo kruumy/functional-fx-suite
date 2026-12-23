@@ -55,6 +55,11 @@ namespace functional_fx_suite::tests::effects_test
         return b;
     }
 
+    static std::span<const float> floats(const core::image& img)
+    {
+        return {img.data, static_cast<std::size_t>(img.bounds.width()) * img.bounds.height() * img.channels};
+    }
+
     struct run_result
     {
         core::buffer out;
@@ -711,7 +716,7 @@ namespace functional_fx_suite::tests::effects_test
                 set(fx, v, "band_frequency", 0.0);
                 set(fx, v, "fast_forward_amount", ff);
             });
-            check(std::isfinite(zero.sum_diff) &&
+            check(core::finite(zero.sum_diff) &&
                       zero.sum_diff == run("f_tvdamage", src.view(),
                                            [](const core::effect& fx, core::param_values& v) {
                                                set(fx, v, "fast_forward_amount", 0.0);
@@ -925,6 +930,21 @@ namespace functional_fx_suite::tests::effects_test
             args.geometry = centered_frame(64, 48);
             args.time = 0.5;
             fx->render(args);
+            // hosts hand over destinations full of old pixels, which mustn't show through
+            core::buffer dirty = solid(out.view().bounds, 1e4f);
+            args.dst = dirty.view();
+            fx->render(args);
+            check(std::ranges::equal(floats(out.view()), floats(dirty.view())),
+                  std::format("{} writes every pixel of its output", fx->name));
+            // nothing of the source in view
+            const core::buffer beside(core::rect{100, 60, 120, 70}, 4);
+            args.dst = beside.view();
+            fx->render(args);
+            const core::image none{src.view().data, core::rect{}, src.view().stride, 4};
+            args.src = none;
+            args.dst = dirty.view();
+            fx->render(args);
+            args.src = src.view();
             if (blurs_rays)
             {
                 const float* far = out.view().at(30, -3990);
@@ -2195,16 +2215,41 @@ namespace functional_fx_suite::tests::effects_test
         check(std::abs(defaults) > 1.0, "f_fog changes the clip at the defaults");
         check(defaults == run("f_fog", src.view(), none).sum_diff, "f_fog is repeatable");
 
-        // a fresh cache at Seed 0 (which matches the cache's starting seed) must still follow z like the uncached
-        // noise; a NaN "unset" marker let fast-math builds skip priming it, freezing the first octave in z
-        bool cached_matches = true;
-        core::noise::cached_fbm_3d fresh;
-        for (const double z : {0.25, 1.25, 2.75, 5.5, 3.1})
+        // the noise worked out for whole rows and batches is the one sampled a point at a time, whatever the direction
+        // and density of the samples
+        constexpr int SAMPLES = 300;
+        double noise_error = 0.0;
+        core::noise::row_noise rows;
+        for (const double step : {0.013, -0.21, 0.0, 7.3})
         {
-            const double want = core::noise::fbm_3d(0, 0.3, 0.7, z, 4, 0.5);
-            cached_matches = cached_matches && std::abs(fresh.at(0, 0.3, 0.7, z, 4, 0.5) - want) < 1e-12;
+            for (const double z : {0.25, -1.25, 5.5})
+            {
+                std::vector<double> xs(SAMPLES);
+                std::vector<double> ys(SAMPLES);
+                std::vector<double> zs(SAMPLES, z);
+                std::vector<float> row_2d(SAMPLES);
+                std::vector<float> row_3d(SAMPLES);
+                std::vector<float> many(SAMPLES);
+                std::vector<float> many_z(SAMPLES);
+                for (int i = 0; i < SAMPLES; ++i)
+                {
+                    xs[static_cast<std::size_t>(i)] = -1.7 + (step * i);
+                    ys[static_cast<std::size_t>(i)] = 0.7 - (0.31 * i);
+                }
+                rows.fbm_2d(9, -1.7, step, z, 4, row_2d.data(), SAMPLES);
+                rows.fbm_3d(0, -1.7, step, 0.7, z, 4, 0.6, row_3d.data(), SAMPLES);
+                core::noise::fbm_3d_many(0, xs.data(), ys.data(), nullptr, z, 4, 0.5, many.data(), SAMPLES);
+                core::noise::fbm_3d_many(0, xs.data(), ys.data(), zs.data(), 0.0, 4, 0.5, many_z.data(), SAMPLES);
+                for (std::size_t i = 0; i < SAMPLES; ++i)
+                {
+                    const double want = core::noise::fbm_3d(0, xs[i], ys[i], z, 4, 0.5);
+                    noise_error = std::max({noise_error, std::abs(row_2d[i] - core::noise::fbm_2d(9, xs[i], z, 4)),
+                                            std::abs(row_3d[i] - core::noise::fbm_3d(0, xs[i], 0.7, z, 4, 0.6)),
+                                            std::abs(many[i] - want), std::abs(many_z[i] - want)});
+                }
+            }
         }
-        check(cached_matches, "cached_fbm_3d matches fbm_3d at Seed 0 from a fresh cache");
+        check(noise_error < 2e-6, "row and batch noise match the pointwise one");
     }
 
     static void shake_depths()
@@ -2338,9 +2383,9 @@ namespace functional_fx_suite::tests::effects_test
         args.src = src.view();
         args.dst = out.view();
         args.frame_at = [&](int offset) { return offset == -2 ? core::buffer::copy_of(past.view()) : core::buffer{}; };
-        const std::array<double, W> asked{nan, inf, -inf, 0.4};
+        const std::array<float, W> asked{nan_f, inf_f, -inf_f, 0.4f};
         core::retime::render_shifts(args, core::retime::span{.lo = -2, .hi = 1},
-                                    [&](int x, int) { return asked[static_cast<std::size_t>(x)]; });
+                                    [&](int, float* shifts) { std::ranges::copy(asked, shifts); });
         const auto red = [&](int x) { return out.view().at(x, 0)[0]; };
         check(red(0) == 0.25f && red(1) == 0.25f && red(2) == 0.25f && red(3) == 0.5f,
               "retime shifts that are NaN or infinite read span.lo, also in fast-math builds");
@@ -2591,6 +2636,170 @@ namespace functional_fx_suite::tests::effects_test
         const run_result r = run("f_dither", src.view(), [](const core::effect&, core::param_values&) {});
         check(core::finite(r.out.view().at(4, 4)[1]), "f_dither renders a source holding NaN");
     }
+
+    // float footage can hold NaN, infinities and values too bright to square, which mustn't send a render out of bounds
+    static void wild_pixels()
+    {
+        // built from their bits, so fast-math builds keep them
+        for (const std::uint32_t bits : {0x7fc00000U, 0x7f800000U, 0xff800000U, 0x7149f2caU, 0xf149f2caU})
+        {
+            core::buffer src = card(96, 64);
+            src.view().at(40, 30)[1] = std::bit_cast<float>(bits);
+            for (const core::effect* fx : effects::catalog::all())
+            {
+                const core::param_values values(fx->params);
+                const core::buffer out(src.view().bounds, 4);
+                core::render_args args;
+                args.src = src.view();
+                args.dst = out.view();
+                args.frame_at = [&](int) { return core::buffer::copy_of(src.view()); };
+                args.params = &values;
+                args.geometry = centered_frame(96, 64);
+                args.time = 0.5;
+                args.mask = &src.view();
+                args.background = &src.view();
+                fx->render(args);
+            }
+        }
+    }
+
+    // Interp mode shares one padded transform between layers, which has to fit the widest of them
+    static void negative_defocus_widths()
+    {
+        const core::buffer src = card(96, 64);
+        core::buffer z(src.view().bounds, 4);
+        for (int y = 0; y < 64; ++y)
+        {
+            for (int x = 0; x < 96; ++x)
+            {
+                std::fill_n(z.view().at(x, y), 4, static_cast<float>(x) / 95.0f);
+            }
+        }
+        const auto widths = [](double rel) {
+            return [rel](const core::effect& fx, core::param_values& v) {
+                set(fx, v, "width_rel_near", rel);
+                set(fx, v, "width_rel_far", rel);
+            };
+        };
+        const run_result wide = run("f_zdefocus", src.view(), widths(2.0), 0.0, &z.view());
+        const run_result flipped = run("f_zdefocus", src.view(), widths(-2.0), 0.0, &z.view());
+        check(std::ranges::equal(floats(wide.out.view()), floats(flipped.out.view()),
+                                 [](float a, float b) { return std::abs(a - b) < 1e-4f; }),
+              "f_zdefocus blurs by the size of a negative width");
+    }
+
+    // rounds to -2 as a double and to -3 as a float
+    static void shifts_short_of_half()
+    {
+        const core::buffer src = card(32, 16);
+        const core::effect& fx = *effects::catalog::find("f_timedisplace");
+        core::param_values values(fx.params);
+        for (const core::param& p : fx.params)
+        {
+            if (p.name.find("time_shift") != std::string_view::npos && p.kind == core::param_kind::scalar)
+            {
+                set(fx, values, p.name, -2.49999999);
+            }
+        }
+        const core::buffer out(src.view().bounds, 4);
+        std::set<int> read;
+        core::render_args args;
+        args.src = src.view();
+        args.dst = out.view();
+        args.params = &values;
+        args.geometry = centered_frame(32, 16);
+        args.time = 1.0;
+        args.background = &src.view();
+        args.mask = &src.view();
+        args.frame_at = [&](int offset) {
+            read.insert(offset);
+            return core::buffer::copy_of(src.view());
+        };
+        const std::vector<int> asked = fx.offsets(values, args.frame_number());
+        fx.render(args);
+        check(!read.empty() &&
+                  std::ranges::all_of(read, [&](int n) { return std::ranges::find(asked, n) != asked.end(); }),
+              "f_timedisplace reads the frames it asked for");
+        check(std::ranges::equal(floats(out.view()), floats(src.view())), "f_timedisplace leaves no pixel empty");
+    }
+
+    // values far past the sliders but still allowed, which mustn't send a render out of bounds
+    static void extreme_values()
+    {
+        struct flare_case
+        {
+            double widths;
+            double length;
+            double rays;
+            double rotate;
+        };
+        const core::buffer src = card(192, 108);
+        const core::effect& flare = *effects::catalog::find("f_lensflare");
+        // elements wider than an int holds, then more rays and turns than a float counts
+        for (const flare_case& c : {flare_case{1e6, 1e6, 1.0, 0.0}, flare_case{1.0, 20.0, 667475.0, 802320.0},
+                                    flare_case{1.0, 20.0, 548690.7625, -116.2343648}})
+        {
+            core::param_values values(flare.params);
+            constexpr double SUN = 4.0;
+            set(flare, values, "lens", SUN);
+            set(flare, values, "scale_widths", c.widths);
+            set(flare, values, "rays_length", c.length);
+            set(flare, values, "rays_num_scale", c.rays);
+            set(flare, values, "rays_rotate", c.rotate);
+            // a render window starting right of 0
+            const core::buffer out(core::rect{96, 0, 192, 108}, 4);
+            core::render_args args;
+            args.src = src.view();
+            args.dst = out.view();
+            args.params = &values;
+            args.geometry = centered_frame(192, 108);
+            flare.render(args);
+            check(std::ranges::all_of(floats(out.view()), [](float v) { return core::finite(v); }),
+                  "f_lensflare renders extreme sizes and ray counts");
+        }
+
+        // a blur of any width leaves a flat picture as it is
+        const core::buffer flat = solid(core::rect{0, 0, 60, 38}, 0.5f);
+        const run_result blurred = run("f_zblur", flat.view(), [](const core::effect& fx, core::param_values& v) {
+            set(fx, v, "focal_depth", -1e6);
+            set(fx, v, "blur_rel_y", 1e6);
+            set(fx, v, "width_rel_far", 20.0);
+        });
+        check(blurred.max_diff < 1e-3, std::format("f_zblur keeps a flat picture (off by {})", blurred.max_diff));
+    }
+
+    // images with one side of zero length
+    static void flat_images()
+    {
+        const core::buffer src = card(60, 40);
+        const auto render = [&](std::string_view name, const core::image& from, const core::image& lens) {
+            const core::effect& fx = *effects::catalog::find(name);
+            const core::param_values values(fx.params);
+            const core::buffer out = solid(src.view().bounds, 1e4f);
+            core::render_args args;
+            args.src = from;
+            args.dst = out.view();
+            args.params = &values;
+            args.geometry = centered_frame(60, 40);
+            args.background = &lens;
+            fx.render(args);
+            return core::buffer::copy_of(out.view());
+        };
+        for (const core::rect& none : {core::rect{0, 20, 60, 20}, core::rect{30, 0, 30, 40}})
+        {
+            const core::buffer empty(none, 4);
+            for (const std::string_view name : {"f_distort", "f_distortblur", "f_distortchroma", "f_distortrgb"})
+            {
+                const core::buffer out = render(name, src.view(), empty.view());
+                check(std::ranges::equal(floats(out.view()), floats(src.view()),
+                                         [](float a, float b) { return std::abs(a - b) < 1e-3f; }),
+                      std::format("{} distorts nothing by an empty lens", name));
+            }
+            const core::buffer out = render("f_glowaura", empty.view(), empty.view());
+            check(std::ranges::all_of(floats(out.view()), [](float v) { return v == 0.0f; }),
+                  "f_glowaura of nothing is nothing");
+        }
+    }
 } // namespace functional_fx_suite::tests::effects_test
 
 int main()
@@ -2628,5 +2837,10 @@ int main()
     functional_fx_suite::tests::effects_test::vhs_tapes();
     functional_fx_suite::tests::effects_test::dither_nan();
     functional_fx_suite::tests::effects_test::liquid_glasses();
+    functional_fx_suite::tests::effects_test::wild_pixels();
+    functional_fx_suite::tests::effects_test::negative_defocus_widths();
+    functional_fx_suite::tests::effects_test::shifts_short_of_half();
+    functional_fx_suite::tests::effects_test::extreme_values();
+    functional_fx_suite::tests::effects_test::flat_images();
     return functional_fx_suite::tests::finish("");
 }

@@ -51,29 +51,41 @@ namespace functional_fx_suite::effects::distortrgb
         const core::buffer lens = core::warp::lens(args, blur_lens, v.scalar(p::amount) * (blur_lens + 0.1));
         const core::buffer matte = core::mask::build(args, core::mask::luma_or_alpha(v.choice(p::matte_use)),
                                                      v.scalar(p::blur_matte), v.toggle(p::invert_matte));
-        const core::warp::vec2 rel{v.scalar(p::amount_rel_x), v.scalar(p::amount_rel_y)};
-        const double turns = v.scalar(p::rotate_warp_dir) / 360.0;
+        const core::buffer offsets =
+            core::warp::offsets(args, lens.view(), {v.scalar(p::amount_rel_x), v.scalar(p::amount_rel_y)},
+                                core::warp::rotation(v.scalar(p::rotate_warp_dir) / 360.0), matte.view());
         const core::warp::source src(args.src, static_cast<core::sample::wrap>(v.choice(p::wrap)), v.toggle(p::filter));
-
         // each color channel looks up the source at its own multiple of the offset
-        const std::array amounts{v.scalar(p::warp_red), v.scalar(p::warp_green), v.scalar(p::warp_blue)};
-        for (int c = 0; c < 3; ++c)
-        {
-            const core::buffer field = core::warp::field(args, [&](int x, int y, const core::warp::vec2& xy) {
-                const auto g = core::warp::lens_gradient(lens.view(), x, y);
-                const auto d = core::warp::rotate({rel[0] * g[0], rel[1] * g[1]}, turns);
-                const double k = amounts[c] * core::warp::matte(matte.view(), x, y);
-                return core::warp::vec2{xy[0] + k * d[0], xy[1] + k * d[1]};
-            });
-            const core::image& dst = args.dst;
-            core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-                dst.at(x, y)[c] =
-                    src.at(core::warp::at(field.view(), x, y), core::warp::footprint(field.view(), x, y))[c];
-            });
-        }
+        using core::warp::offset_rows;
+        const offset_rows red{&offsets.view(), v.scalar_f(p::warp_red)};
+        const offset_rows green{&offsets.view(), v.scalar_f(p::warp_green)};
+        const offset_rows blue{&offsets.view(), v.scalar_f(p::warp_blue)};
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            dst.at(x, y)[3] = args.src.bounds.contains(x, y) ? args.src.at(x, y)[3] : 0.0f;
+        const int width = dst.bounds.width();
+        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+            using walk = core::warp::row_walk<offset_rows>;
+            std::array walks{walk(red, width, src.filtered()), walk(green, width, src.filtered()),
+                             walk(blue, width, src.filtered())};
+            const core::memory::scratch<float> row(static_cast<std::size_t>(width) * 4);
+            for (int y = y_begin; y < y_end; ++y)
+            {
+                float* d = dst.at(dst.bounds.x0, y);
+                for (int c = 0; c < 3; ++c)
+                {
+                    walk& w = walks[static_cast<std::size_t>(c)];
+                    w.go(y);
+                    src.lookups(w.x(), w.y(), w.footprints(), width, row.data());
+                    for (int i = 0; i < width; ++i)
+                    {
+                        d[(i * 4) + c] = row[(static_cast<std::size_t>(i) * 4) + c];
+                    }
+                }
+                for (int i = 0; i < width; ++i)
+                {
+                    const int x = dst.bounds.x0 + i;
+                    d[(i * 4) + 3] = args.src.bounds.contains(x, y) ? args.src.at(x, y)[3] : 0.0f;
+                }
+            }
         });
     }
 

@@ -77,9 +77,22 @@ namespace functional_fx_suite::effects::timedisplace
                                                      v.scalar(p::blur_matte), false);
         const core::image& m = matte.view();
 
-        core::retime::render_shifts(args, r.span, [&](int x, int y) {
-            const double k = m.bounds.contains(x, y) ? std::clamp(*m.at(x, y), 0.0f, 1.0f) : 0.0f;
-            return r.black + k * (r.white - r.black);
+        const core::rect& out = args.dst.bounds;
+        const core::rect in = out.intersected(m.bounds);
+        const auto black = static_cast<float>(r.black);
+        const auto range = static_cast<float>(r.white - r.black);
+        core::retime::render_shifts(args, r.span, [&](int y, float* shifts) {
+            std::fill_n(shifts, out.width(), black);
+            if (in.empty() || y < in.y0 || y >= in.y1)
+            {
+                return;
+            }
+            const float* k = m.at(in.x0, y);
+            float* d = shifts + (in.x0 - out.x0);
+            for (int x = 0; x < in.width(); ++x)
+            {
+                d[x] = black + (std::clamp(k[x], 0.0f, 1.0f) * range);
+            }
         });
     }
 

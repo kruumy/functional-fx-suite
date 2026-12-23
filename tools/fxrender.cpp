@@ -1,5 +1,6 @@
 #include "core/buffer.hpp"
 #include "core/finite.hpp"
+#include "core/memory.hpp"
 #include "core/param_values.hpp"
 #include "effects/catalog.hpp"
 #include <algorithm>
@@ -373,7 +374,8 @@ Vectors take comma-separated values (center=0.1,0.2); choices take their index.
                                                    : core::buffer{};
         };
         const core::rect bounds = src.view().bounds;
-        core::buffer dst(bounds, 4);
+        const core::memory::reuse keep;
+        const core::buffer dst = core::buffer::uninitialized(bounds, 4);
         args.src = src.view();
         args.dst = dst.view();
         args.params = &values;

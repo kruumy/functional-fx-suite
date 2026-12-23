@@ -1,9 +1,10 @@
 #include "effects/pseudocolor.hpp"
 #include "core/color.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
+#include <cstddef>
 
 namespace functional_fx_suite::effects::pseudocolor
 {
@@ -44,41 +45,35 @@ namespace functional_fx_suite::effects::pseudocolor
         const core::param_values& v = *args.params;
         const double frequency = v.scalar(p::frequency);
         const double hue_shift = v.scalar(p::hue_shift);
-        const double saturation = v.scalar(p::saturation);
-        const double brightness = v.scalar(p::brightness);
+        const float saturation = v.scalar_f(p::saturation);
+        const float brightness = v.scalar_f(p::brightness);
         const float scale_by_source = v.scalar_f(p::scale_by_source);
         const float amp = v.scalar_f(p::scale_by_src_amp);
         const float mix = v.scalar_f(p::mix_with_source);
 
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
-            for (int y = y_begin; y < y_end; ++y)
+        const core::rect in = core::rows::clear_outside(dst, args.src.bounds);
+        core::rows::each(in, [&](int y) {
+            const float* s = args.src.at(in.x0, y);
+            float* d = dst.at(in.x0, y);
+            for (std::ptrdiff_t x = 0; x < static_cast<std::ptrdiff_t>(in.width()) * 4; x += 4)
             {
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
-                {
-                    float* d = dst.at(x, y);
-                    if (!args.src.bounds.contains(x, y))
-                    {
-                        std::fill_n(d, 4, 0.0f);
-                        continue;
-                    }
-                    const float* s = args.src.at(x, y);
-                    const float a = s[3];
-                    const float inv = a > 0.0f ? 1.0f / a : 0.0f;
-                    const float bw = core::color::luma(s[0] * inv, s[1] * inv, s[2] * inv);
-                    // the brightness picks a hue, wrapping Frequency times from black to white
-                    const core::color::rgb c =
-                        core::color::hsv_to_rgb((frequency * bw) - hue_shift, saturation, brightness);
-                    const float k = core::color::lerp(1.0f, std::min(1.0f, bw * amp), scale_by_source);
-                    for (int i = 0; i < 3; ++i)
-                    {
-                        d[i] = core::color::lerp(c[i] * k, s[i] * inv, mix) * a;
-                    }
-                    d[3] = a;
-                }
+                const float a = s[x + 3];
+                const float inv = a > 0.0f ? 1.0f / a : 0.0f;
+                const float r = s[x] * inv;
+                const float g = s[x + 1] * inv;
+                const float b = s[x + 2] * inv;
+                const float bw = core::color::luma(r, g, b);
+                // the brightness picks a hue, wrapping Frequency times from black to white
+                const core::color::rgb c =
+                    core::color::hsv_to_rgb((frequency * bw) - hue_shift, saturation, brightness);
+                const float k = core::color::lerp(1.0f, std::min(1.0f, bw * amp), scale_by_source);
+                d[x] = core::color::lerp(c[0] * k, r, mix) * a;
+                d[x + 1] = core::color::lerp(c[1] * k, g, mix) * a;
+                d[x + 2] = core::color::lerp(c[2] * k, b, mix) * a;
+                d[x + 3] = a;
             }
         });
-
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),
                           v.toggle(p::invert_mask));
     }

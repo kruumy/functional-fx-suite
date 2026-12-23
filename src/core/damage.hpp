@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/fastmath.hpp"
 #include "core/frame.hpp"
 #include "core/noise.hpp"
 #include <algorithm>
@@ -69,6 +70,33 @@ namespace functional_fx_suite::core::damage
         return noise::unit(noise::combine(noise::combine(frame_seed, px), py));
     }
 
+    // vignette_keep dithered by pixel_static for a row of n pixels from (x0, y), whose first is at xy coordinate
+    // (xx, yy) and each next one `step` further
+    FFX_INLINE void vignette_row(std::uint32_t frame_seed, const frame& f, int x0, int y, double xx, double step,
+                                 double yy, double radius, double rel_height, double softness, float* keep, int n)
+    {
+        const double a = radius - (softness * 0.5);
+        const double b = radius + (softness * 0.5);
+        const auto lo = static_cast<float>(std::min(a, b));
+        const auto inv_delta = static_cast<float>(1.0 / std::max(0.001, std::max(a, b) - std::min(a, b)));
+        const auto from = static_cast<float>(xx);
+        const auto by = static_cast<float>(step);
+        const auto ey = static_cast<float>(yy / rel_height);
+        const auto [px, py] = frame_pixel(f, x0, y);
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = from + (by * static_cast<float>(i));
+            const float linear = (fastmath::hypot(x, ey) - lo) * inv_delta;
+            const float smooth = 0.5f + (0.5f * fastmath::cos_turns(0.5f - (0.5f * std::clamp(linear, 0.0f, 1.0f))));
+            const float eased = linear > 0.5f ? std::max(linear, smooth) : std::min(linear, smooth);
+            constexpr float SMOOTH_CURVE = 0.4f;
+            const float g = linear + ((eased - linear) * SMOOTH_CURVE);
+            const float dither =
+                noise::unit_f(noise::combine(noise::combine(frame_seed, px + static_cast<std::uint32_t>(i)), py));
+            keep[i] = std::clamp(1.0f - (g + ((dither - 0.5f) / 256.0f)), 0.0f, 1.0f);
+        }
+    }
+
     // floored, so the result takes the sign of m
     [[nodiscard]] inline double floored_mod(double a, double m)
     {
@@ -136,9 +164,23 @@ namespace functional_fx_suite::core::damage
         return out;
     }
 
-    [[nodiscard]] inline double in_dash(const dashes& d, double x)
+    // adds `amount` to the pixels inside dashes, for n of them from xy coordinate x0 on, `step` apart
+    inline void add_dashes(const dashes& d, double amount, double x0, double step, float* out, int n)
     {
-        return std::ranges::any_of(d, [x](const auto& r) { return x >= r.first && x < r.second; }) ? 1.0 : 0.0;
+        const auto first_from = [&](double x) {
+            return static_cast<int>(std::clamp(std::ceil((x - x0) / step), 0.0, static_cast<double>(n)));
+        };
+        int done = 0; // dashes run left to right and may overlap
+        for (const auto& [start, end] : d)
+        {
+            const int from = std::max(first_from(start), done);
+            const int to = first_from(end);
+            for (int i = from; i < to; ++i)
+            {
+                out[i] += static_cast<float>(amount);
+            }
+            done = std::max(done, to);
+        }
     }
 
     // how far along its dash x is, 0 at the start to 1 at the end; -1 outside every dash

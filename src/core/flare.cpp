@@ -1,11 +1,14 @@
 #include "core/flare.hpp"
-#include "core/bokeh.hpp"
+#include "core/fastmath.hpp"
+#include "core/finite.hpp"
+#include "core/memory.hpp"
 #include "core/noise.hpp"
 #include "core/parallel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 namespace functional_fx_suite::core::flare
@@ -352,63 +355,115 @@ namespace functional_fx_suite::core::flare
         double reach_x = 0;
         double reach_y = 0;
         color::rgb color{};
-        std::uint32_t seed = 0;
+        std::vector<std::array<float, 2>> normals{}; // of a ghost's sides; none for circles
+        std::vector<float> inv_lengths{};            // of a star's rays, pixels; one more for rounding
     };
 
-    // the element's 0..1 profile per channel at (dx, dy) pixels from its centre, y up
-    static color::rgb profile(const placed& p, double dx, double dy, double gamma)
+    // the polygon sides' normals over their distance from the centre: the largest dot product with a point is its
+    // distance as a fraction of the one to the edge
+    static std::vector<std::array<float, 2>> side_normals(int sides, double rotate)
+    {
+        std::vector<std::array<float, 2>> out;
+        for (int i = 0; sides >= 3 && i < sides; ++i)
+        {
+            const double a = rotate + (std::numbers::pi / 2.0) + ((i + 0.5) * 2.0 * std::numbers::pi / sides);
+            const double inner = std::cos(std::numbers::pi / sides);
+            out.push_back({static_cast<float>(std::cos(a) / inner), static_cast<float>(std::sin(a) / inner)});
+        }
+        return out;
+    }
+
+    // the element's 0..1 profile per channel for n pixels from (x, dy) relative to its centre, y up; `v` holds n values
+    // per channel, and only ghosts differ between them
+    FFX_INLINE static void profile_row(const placed& p, float x, float dy, float* v, int n)
     {
         const element& e = *p.e;
-        const auto shaped = [gamma](double v) { return static_cast<float>(std::pow(std::max(0.0, v), gamma)); };
-        const double ex = dx / p.rx;
-        const double ey = dy / p.ry;
+        const auto inv_rx = static_cast<float>(1.0 / p.rx);
+        const auto inv_width = static_cast<float>(1.0 / p.width);
+        const float ey = dy * static_cast<float>(1.0 / p.ry);
         switch (e.shape)
         {
-        case kind::glow: {
-            const double f = std::max(0.0, 1.0 - std::hypot(ex, ey));
-            const float v = shaped(f * f);
-            return {v, v, v};
-        }
+        case kind::glow:
+            for (int i = 0; i < n; ++i)
+            {
+                const float ex = (x + static_cast<float>(i)) * inv_rx;
+                const float f = std::max(0.0f, 1.0f - fastmath::hypot(ex, ey));
+                v[i] = f * f;
+            }
+            break;
         case kind::ghost: {
-            const double r =
-                std::hypot(ex, ey) / std::max(bokeh::edge(std::atan2(ey, ex), e.sides, 1.0, p.rotate), 1e-9);
-            color::rgb out{};
+            float* u = v + (static_cast<std::ptrdiff_t>(n) * 2);
+            if (p.normals.empty())
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    u[i] = fastmath::hypot((x + static_cast<float>(i)) * inv_rx, ey);
+                }
+            }
+            else
+            {
+                std::fill_n(u, n, 0.0f);
+                for (const auto& side : p.normals)
+                {
+                    for (int i = 0; i < n; ++i)
+                    {
+                        u[i] = std::max(u[i], ((x + static_cast<float>(i)) * inv_rx * side[0]) + (ey * side[1]));
+                    }
+                }
+            }
+            const auto rim = static_cast<float>(e.rim);
+            const auto inv_soft = static_cast<float>(1.0 / std::max(e.softness, 1e-6));
             for (int c = 0; c < 3; ++c)
             {
-                const double u = r / (1.0 + (e.chroma * (1 - c)));
-                const double inside = std::clamp((1.0 - u) / std::max(e.softness, 1e-6), 0.0, 1.0);
-                const double v = inside * std::max(0.0, 1.0 + (e.rim * ((2.0 * u * u) - 1.0)));
-                out[static_cast<std::size_t>(c)] = shaped(v);
+                const auto scale = static_cast<float>(1.0 / (1.0 + (e.chroma * (1 - c))));
+                float* o = v + (static_cast<std::ptrdiff_t>(n) * c);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float r = u[i] * scale;
+                    const float inside = std::clamp((1.0f - r) * inv_soft, 0.0f, 1.0f);
+                    o[i] = inside * std::max(0.0f, 1.0f + (rim * ((2.0f * r * r) - 1.0f)));
+                }
             }
-            return out;
+            break;
         }
         case kind::star: {
-            const double r = std::hypot(dx, dy);
-            const double sector = 2.0 * std::numbers::pi / p.rays;
-            const double a = std::atan2(dy, dx) - p.rotate;
-            const double j = std::round(a / sector);
-            const double delta = a - (j * sector);
-            if (std::cos(delta) <= 0.0)
+            const auto rays = static_cast<float>(p.rays);
+            // whole turns are left out: with many rays they would use up the precision of the ray's number
+            const double turns = p.rotate / (2.0 * std::numbers::pi);
+            const auto turn = static_cast<float>(turns - std::floor(turns));
+            const float* inv_length = p.inv_lengths.data();
+            for (int i = 0; i < n; ++i)
             {
-                return {};
+                const float dx = x + static_cast<float>(i);
+                const float r = fastmath::hypot(dx, dy);
+                const float a = (fastmath::atan2_turns(dy, dx) - turn) * rays;
+                const float j = std::floor(a + 0.5f);
+                // turns off the nearest ray, at most half of one with a single ray
+                const float delta = (a - j) / rays;
+                // past 2^24 rays rounding can still land beside the table
+                const int ray = std::clamp(static_cast<int>(j - (rays * std::floor(j / rays))), 0, p.rays);
+                const float along = std::max(0.0f, 1.0f - (r * inv_length[ray]));
+                const float across = std::max(0.0f, 1.0f - (std::abs(fastmath::sin_reduced(delta)) * r * inv_width));
+                const float value = along * along * across;
+                v[i] = std::abs(delta) >= 0.25f ? 0.0f : value;
             }
-            const auto ray = static_cast<std::uint32_t>(((static_cast<long long>(j) % p.rays) + p.rays) % p.rays);
-            const double length = p.rx * (1.0 - (e.vary * noise::unit(noise::combine(p.seed, ray))));
-            const double along = std::max(0.0, 1.0 - (r / std::max(length, 1e-6)));
-            const double across = std::max(0.0, 1.0 - (std::abs(std::sin(delta)) * r / p.width));
-            const float v = shaped(along * along * across);
-            return {v, v, v};
+            break;
         }
         case kind::streak: {
-            const double along = (dx * std::cos(p.rotate)) + (dy * std::sin(p.rotate));
-            const double across = (-dx * std::sin(p.rotate)) + (dy * std::cos(p.rotate));
-            const double f = std::max(0.0, 1.0 - (std::abs(along) / p.rx));
-            const double g = std::max(0.0, 1.0 - (std::abs(across) / p.width));
-            const float v = shaped(f * f * f * g * g);
-            return {v, v, v};
+            const auto cs = static_cast<float>(std::cos(p.rotate));
+            const auto sn = static_cast<float>(std::sin(p.rotate));
+            for (int i = 0; i < n; ++i)
+            {
+                const float dx = x + static_cast<float>(i);
+                const float along = (dx * cs) + (dy * sn);
+                const float across = (dy * cs) - (dx * sn);
+                const float f = std::max(0.0f, 1.0f - (std::abs(along) * inv_rx));
+                const float g = std::max(0.0f, 1.0f - (std::abs(across) * inv_width));
+                v[i] = f * f * f * g * g;
+            }
+            break;
         }
         }
-        return {};
     }
 
     void draw(const image& dst, const lens& l, const settings& s)
@@ -425,6 +480,10 @@ namespace functional_fx_suite::core::flare
             placed p{.e = &e};
             p.cx = s.pivot_x + (e.position * (s.hotspot_x - s.pivot_x));
             p.cy = s.pivot_y + (e.position * (s.hotspot_y - s.pivot_y));
+            if (!finite(p.cx) || !finite(p.cy))
+            {
+                continue;
+            }
             double size = e.size * s.unit * s.width_scale;
             const color::rgb* steer = &s.other_color;
             p.rotate = e.rotate * std::numbers::pi / 180.0;
@@ -447,7 +506,16 @@ namespace functional_fx_suite::core::flare
             // thin rays keep at least a pixel so they do not vanish
             p.width = std::max(0.75, e.thickness * p.rx * s.rays_thickness);
             p.rays = std::max(1, static_cast<int>(std::lround(e.rays * s.rays_num_scale)));
-            p.seed = noise::hash(index);
+            if (e.shape == kind::ghost)
+            {
+                p.normals = side_normals(e.sides, p.rotate);
+            }
+            for (int ray = 0; e.shape == kind::star && ray <= p.rays; ++ray)
+            {
+                const auto which = static_cast<std::uint32_t>(ray % p.rays);
+                const double length = p.rx * (1.0 - (e.vary * noise::unit(noise::combine(noise::hash(index), which))));
+                p.inv_lengths.push_back(static_cast<float>(1.0 / std::max(length, 1e-6)));
+            }
             const double spread = (1.0 + std::abs(e.chroma)) * (1.0 + e.softness);
             const bool line = e.shape == kind::star || e.shape == kind::streak;
             p.reach_x = line ? p.rx + p.width : p.rx * spread;
@@ -458,11 +526,14 @@ namespace functional_fx_suite::core::flare
                 const auto i = static_cast<std::size_t>(c);
                 p.color[i] = tint[i] * (*steer)[i] * e.brightness;
             }
-            items.push_back(p);
+            items.push_back(std::move(p));
         }
 
         const rect& b = dst.bounds;
+        const auto gamma = static_cast<float>(s.gamma);
         parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            const memory::scratch<float> work(static_cast<std::size_t>(b.width()) * 4);
+            noise::row_noise cache;
             for (int y = y_begin; y < y_end; ++y)
             {
                 const double py = y + 0.5;
@@ -472,21 +543,48 @@ namespace functional_fx_suite::core::flare
                     {
                         continue;
                     }
-                    const int x0 = std::max(b.x0, static_cast<int>(std::floor(p.cx - p.reach_x)));
-                    const int x1 = std::min(b.x1, static_cast<int>(std::ceil(p.cx + p.reach_x)) + 1);
-                    const bool atmosphere = p.e->steer == role::rays && s.atmosphere != nullptr;
-                    for (int x = x0; x < x1; ++x)
+                    // an element can reach further than an int holds
+                    const auto column = [&b](double x) {
+                        return static_cast<int>(std::clamp(x, static_cast<double>(b.x0), static_cast<double>(b.x1)));
+                    };
+                    const int x0 = column(std::floor(p.cx - p.reach_x));
+                    const int x1 = column(std::ceil(p.cx + p.reach_x) + 1.0);
+                    const int n = x1 - x0;
+                    if (n <= 0)
                     {
-                        const double px = x + 0.5;
-                        color::rgb v = profile(p, px - p.cx, p.cy - py, s.gamma);
-                        const float k =
-                            atmosphere ? s.atmosphere->at(s.geometry.to_nx(px), s.geometry.to_ny(py)) : 1.0f;
-                        float* d = dst.at(x, y);
-                        for (int c = 0; c < 3; ++c)
+                        continue;
+                    }
+                    float* v = work.data();
+                    float* k = v + (static_cast<std::ptrdiff_t>(n) * 3);
+                    profile_row(p, static_cast<float>(x0 + 0.5 - p.cx), static_cast<float>(p.cy - py), v, n);
+                    const int distinct = p.e->shape == kind::ghost ? 3 : 1;
+                    if (gamma != 1.0f)
+                    {
+                        for (int i = 0; i < n * distinct; ++i)
                         {
-                            const auto i = static_cast<std::size_t>(c);
-                            d[c] += p.color[i] * v[i] * k;
+                            v[i] = fastmath::pow(v[i], gamma);
                         }
+                    }
+                    if (p.e->steer == role::rays && s.atmosphere != nullptr)
+                    {
+                        const frame& g = s.geometry;
+                        s.atmosphere->row(cache, g.to_nx(x0 + 0.5), 1.0 / g.width, g.to_ny(py), k, n);
+                        for (int c = 0; c < distinct; ++c)
+                        {
+                            for (int i = 0; i < n; ++i)
+                            {
+                                v[(c * n) + i] *= k[i];
+                            }
+                        }
+                    }
+                    const float* green = distinct == 3 ? v + n : v;
+                    const float* blue = distinct == 3 ? green + n : v;
+                    float* d = dst.at(x0, y);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        d[i * 3] += p.color[0] * v[i];
+                        d[(i * 3) + 1] += p.color[1] * green[i];
+                        d[(i * 3) + 2] += p.color[2] * blue[i];
                     }
                 }
             }

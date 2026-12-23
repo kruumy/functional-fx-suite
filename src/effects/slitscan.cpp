@@ -54,8 +54,14 @@ namespace functional_fx_suite::effects::slitscan
         const double length = std::ranges::max(corners) - start;
         const double back = -v.scalar(p::time_span);
 
-        core::retime::render_shifts(args, span_of(v), [&](int x, int y) {
-            return back * (length > 0.0 ? std::clamp((along(x + 0.5, y + 0.5) - start) / length, 0.0, 1.0) : 0.0);
+        const core::rect& out = args.dst.bounds;
+        core::retime::render_shifts(args, span_of(v), [&](int y, float* shifts) {
+            const double first = along(out.x0 + 0.5, y + 0.5) - start;
+            const double scale = length > 0.0 ? 1.0 / length : 0.0;
+            for (int x = 0; x < out.width(); ++x)
+            {
+                shifts[x] = static_cast<float>(back * std::clamp((first + (dx * x)) * scale, 0.0, 1.0));
+            }
         });
     }
 

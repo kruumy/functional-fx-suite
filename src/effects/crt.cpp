@@ -1,12 +1,14 @@
 #include "effects/crt.hpp"
 #include "core/blur.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace functional_fx_suite::effects::crt
 {
@@ -52,6 +54,9 @@ namespace functional_fx_suite::effects::crt
     // slots are this many cells tall, staggered by half a slot between neighbouring triads
     static constexpr double SLOT_CELLS = 3.0;
 
+    // marks pixels off the curved glass
+    static constexpr float OFF = -1e30f;
+
     static void render(const core::render_args& args)
     {
         const core::param_values& v = *args.params;
@@ -69,25 +74,44 @@ namespace functional_fx_suite::effects::crt
         const double cy = (b.y0 + b.y1) / 2.0;
         const double hw = b.width() / 2.0;
         const double hh = b.height() / 2.0;
-        const core::buffer screen(b, 4);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const double u = (x + 0.5 - cx) / hw;
-            const double w = (y + 0.5 - cy) / hh;
-            const double bu = u * (1.0 + (curvature * w * w));
-            const double bw = w * (1.0 + (curvature * u * u));
-            if (std::abs(bu) > 1.0 || std::abs(bw) > 1.0)
+        const core::buffer screen = core::buffer::uninitialized(b, 4);
+        const int n = b.width();
+        core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            const core::memory::scratch<double> at(static_cast<std::size_t>(n) * 2);
+            const core::memory::scratch<float> level(static_cast<std::size_t>(n));
+            double* px = at.data();
+            double* py = px + n;
+            for (int y = y_begin; y < y_end; ++y)
             {
-                return;
+                const double w = (y + 0.5 - cy) / hh;
+                const double bend = 1.0 + (curvature * w * w);
+                // where the bent picture is read; and how bright its scan lines leave it
+                for (int x = 0; x < n; ++x)
+                {
+                    const double u = (b.x0 + x + 0.5 - cx) / hw;
+                    const double bu = u * bend;
+                    const double bw = w * (1.0 + (curvature * u * u));
+                    px[x] = cx + (bu * hw);
+                    py[x] = cy + (bw * hh);
+                    // the scan lines follow the bent picture
+                    const float wave = core::fastmath::sin_turns((g.to_ny(py[x]) / cell) + 0.25);
+                    const float k = 1.0f - (scanlines * (0.5f - (0.5f * wave)));
+                    const bool off = std::max(std::abs(bu), std::abs(bw)) > 1.0;
+                    level[static_cast<std::size_t>(x)] = off ? OFF : k;
+                }
+                float* s = screen.view().at(b.x0, y);
+                for (int x = 0; x < n; ++x, s += 4)
+                {
+                    const float k = level[static_cast<std::size_t>(x)];
+                    if (k == OFF)
+                    {
+                        core::simd::store4(s, core::simd::f4{});
+                        continue;
+                    }
+                    const core::simd::f4 c = core::sample::bilinear4(args.src, px[x], py[x], core::sample::wrap::none);
+                    core::simd::store4(s, core::simd::with_alpha(c * k, c));
+                }
             }
-            const double sy = cy + (bw * hh);
-            const core::sample::pixel px =
-                core::sample::bilinear(args.src, cx + (bu * hw), sy, core::sample::wrap::none);
-            // the scan lines follow the bent picture
-            const auto line = static_cast<float>(core::color::nsin((g.to_ny(sy) / cell) + 0.25));
-            const float k = 1.0f - (scanlines * (1.0f - line));
-            float* s = screen.view().at(x, y);
-            std::transform(px.begin(), px.begin() + 3, s, [k](float c) { return c * k; });
-            s[3] = px[3];
         });
         const core::buffer bloom = glow > 0.0f ? core::buffer::copy_of(screen.view()) : core::buffer{};
         if (glow > 0.0f)
@@ -97,34 +121,45 @@ namespace functional_fx_suite::effects::crt
         }
 
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!b.contains(x, y))
+        const core::rect in = core::rows::clear_outside(dst, b);
+        // the phosphor mask sits on the glass, so it isn't bent and every row has the same stripes
+        std::vector<std::array<float, 3>> phosphors(static_cast<std::size_t>(std::max(in.width(), 0)));
+        std::vector<char> odd(phosphors.size());
+        for (std::size_t x = 0; x < phosphors.size(); ++x)
+        {
+            const double across = g.to_nx(in.x0 + static_cast<double>(x) + 0.5) / cell;
+            odd[x] = static_cast<std::int64_t>(std::floor(across)) % 2 != 0 ? 1 : 0;
+            for (int c = 0; c < 3; ++c)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
+                phosphors[x][c] = static_cast<float>(core::color::nsin(across - (c / 3.0) + 0.25));
             }
-            // the phosphor mask sits on the glass, so it isn't bent
-            const double across = g.to_nx(x + 0.5) / cell;
-            float slot = 1.0f;
-            if (slots)
+        }
+        core::rows::each(in, [&](int y) {
+            std::array<float, 2> slot{1.0f, 1.0f};
+            for (std::size_t i = 0; slots && i < 2; ++i)
             {
-                const double stagger = static_cast<std::int64_t>(std::floor(across)) % 2 != 0 ? 0.5 : 0.0;
+                const double stagger = i == 1 ? 0.5 : 0.0;
                 const auto gap =
                     static_cast<float>(core::color::nsin((g.to_ny(y + 0.5) / (cell * SLOT_CELLS)) + stagger + 0.25));
-                slot = std::min(1.0f, 4.0f * gap);
+                slot[i] = std::min(1.0f, 4.0f * gap);
             }
-            const float* s = screen.view().at(x, y);
-            const float* bl = glow > 0.0f ? bloom.view().at(x, y) : nullptr;
-            for (int c = 0; c < 4; ++c)
+            const float* s = screen.view().at(in.x0, y);
+            const float* bl = glow > 0.0f ? bloom.view().at(in.x0, y) : nullptr;
+            float* d = dst.at(in.x0, y);
+            for (std::size_t x = 0; x < phosphors.size(); ++x)
             {
-                float lit = s[c];
-                if (c < 3)
+                const float open = slot[static_cast<std::size_t>(odd[x])];
+                const core::simd::f4 phosphor{phosphors[x][0] * open, phosphors[x][1] * open, phosphors[x][2] * open,
+                                              1.0f};
+                const core::simd::f4 px = core::simd::load4(s + (x * 4));
+                core::simd::f4 lit =
+                    core::simd::with_alpha(px * ((1.0f - (strength * (1.0f - phosphor))) * brightness), px);
+                if (bl != nullptr)
                 {
-                    const auto phosphor = static_cast<float>(core::color::nsin(across - (c / 3.0) + 0.25)) * slot;
-                    lit *= (1.0f - (strength * (1.0f - phosphor))) * brightness;
+                    const core::simd::f4 over = core::simd::load4(bl + (x * 4)) * glow;
+                    lit = core::simd::max(lit + over - (lit * over), core::simd::max(lit, over));
                 }
-                d[c] = bl != nullptr ? core::color::screen_super(lit, bl[c] * glow) : lit;
+                core::simd::store4(d + (x * 4), lit);
             }
         });
 

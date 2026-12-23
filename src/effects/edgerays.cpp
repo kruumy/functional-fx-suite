@@ -4,10 +4,12 @@
 #include "core/color.hpp"
 #include "core/edges.hpp"
 #include "core/mask.hpp"
+#include "core/memory.hpp"
 #include "core/noise.hpp"
-#include "core/parallel.hpp"
 #include "core/rays.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
+#include "core/simd.hpp"
 #include <algorithm>
 #include <array>
 
@@ -110,34 +112,44 @@ namespace functional_fx_suite::effects::edgerays
     {
         const core::param_values& v = *args.params;
         const core::rect& b = args.src.bounds;
-        core::buffer level(b, 1);
+        const core::buffer level = core::buffer::uninitialized(b, 1);
         const core::image& l = level.view();
         const float from_alpha = v.scalar_f(p::rays_from_alpha);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const float* s = args.src.at(x, y);
-            *l.at(x, y) = core::color::lerp(core::color::luma(s[0], s[1], s[2]), s[3], from_alpha);
+        core::rows::each(b, [&](int y) {
+            const float* s = args.src.at(b.x0, y);
+            float* d = l.at(b.x0, y);
+            for (int x = 0; x < b.width(); ++x, s += 4)
+            {
+                d[x] = core::color::lerp(core::color::luma(s[0], s[1], s[2]), s[3], from_alpha);
+            }
         });
         const double thickness = v.scalar(p::edge_thickness);
         core::edges::prepare(l, thickness, v.scalar(p::edge_brightness) * (thickness + 0.1), args.geometry);
         const core::buffer edges = core::edges::magnitude(l);
 
         const core::rays::shimmer shimmer = core::rays::read_shimmer<p>(v, args.time);
-        core::buffer gen(b, 4);
+        core::buffer gen = core::buffer::uninitialized(b, 4);
         const core::image& g = gen.view();
         core::parallel::for_range(b.y0, b.y1, [&](int y_begin, int y_end) {
+            const int n = b.width();
+            core::noise::row_noise cache;
+            const core::memory::scratch<float> light(static_cast<std::size_t>(std::max(n, 0)));
             for (int y = y_begin; y < y_end; ++y)
             {
-                const double ny = args.geometry.to_ny(y + 0.5);
-                for (int x = b.x0; x < b.x1; ++x)
+                shimmer.row(cache, args.geometry.to_nx(b.x0 + 0.5), 1.0 / args.geometry.width,
+                            args.geometry.to_ny(y + 0.5), light.data(), n);
+                const float* edge = edges.view().at(b.x0, y);
+                // a matte from mask::build covers the source
+                const float* m = matte != nullptr ? matte->at(b.x0, y) : nullptr;
+                float* d = g.at(b.x0, y);
+                for (int x = 0; x < n; ++x, d += 4)
                 {
-                    const float e =
-                        std::min(1.0f, *edges.view().at(x, y)) * shimmer.at(args.geometry.to_nx(x + 0.5), ny);
-                    const float* m = matte != nullptr && matte->bounds.contains(x, y) ? matte->at(x, y) : nullptr;
-                    float* d = g.at(x, y);
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        d[c] = m == nullptr ? e : e * m[matte->channels == 3 ? c : 0];
-                    }
+                    const float e = std::min(1.0f, edge[x]) * light[static_cast<std::size_t>(x)];
+                    const float* k = m != nullptr ? m + (static_cast<std::ptrdiff_t>(x) * matte->channels) : nullptr;
+                    const bool colored = k != nullptr && matte->channels == 3;
+                    d[0] = k != nullptr ? e * k[0] : e;
+                    d[1] = k != nullptr ? e * k[colored ? 1 : 0] : e;
+                    d[2] = k != nullptr ? e * k[colored ? 2 : 0] : e;
                     d[3] = e;
                 }
             }
@@ -152,41 +164,15 @@ namespace functional_fx_suite::effects::edgerays
         const double blur_width = v.scalar(p::blur_rays);
         // blurring needs the surroundings, so cover the whole source too; the output can reach past the source
         const core::rect area = blur_width > 0.0 ? args.src.bounds.united(args.dst.bounds) : args.dst.bounds;
-        core::buffer out(area, 4);
+        const core::glow::atmosphere atmosphere{
+            .amp = v.scalar(p::atmosphere_amp),
+            .freq = v.scalar(p::atmosphere_freq),
+            .detail = v.scalar(p::atmosphere_detail),
+            .seed = core::noise::combine(core::noise::seed_bits(v.scalar(p::shimmer_seed)), 0xa7a7U),
+            .z = v.scalar(p::atmosphere_speed) * (args.time + 1.0) * 0.1,
+        };
+        core::buffer out = core::rays::expand(args, grid, res_level, area, atmosphere, {});
         const core::image& o = out.view();
-        const double atmos_amp = v.scalar(p::atmosphere_amp);
-        const double atmos_freq = v.scalar(p::atmosphere_freq);
-        const double atmos_detail = v.scalar(p::atmosphere_detail);
-        const double atmos_z = v.scalar(p::atmosphere_speed) * (args.time + 1.0) * 0.1;
-        const std::uint32_t atmos_seed =
-            core::noise::combine(core::noise::seed_bits(v.scalar(p::shimmer_seed)), 0xa7a7U);
-        constexpr int ATMOS_OCTAVES = 8;
-        const double step = static_cast<double>(1 << res_level);
-        const core::rect& b = args.src.bounds;
-        core::parallel::for_range(area.y0, area.y1, [&](int y_begin, int y_end) {
-            for (int y = y_begin; y < y_end; ++y)
-            {
-                const double ny = args.geometry.to_ny(y + 0.5);
-                for (int x = area.x0; x < area.x1; ++x)
-                {
-                    const auto r = core::sample::bilinear(grid, (x + 0.5 - b.x0) / step, (y + 0.5 - b.y0) / step,
-                                                          core::sample::wrap::none);
-                    float atmos = 1.0f;
-                    if (atmos_amp != 0.0)
-                    {
-                        const double nx = args.geometry.to_nx(x + 0.5);
-                        atmos = static_cast<float>(1.0 - atmos_amp * core::noise::fbm_3d(atmos_seed, nx * atmos_freq,
-                                                                                         ny * atmos_freq, atmos_z,
-                                                                                         ATMOS_OCTAVES, atmos_detail));
-                    }
-                    float* d = o.at(x, y);
-                    for (int c = 0; c < 3; ++c)
-                    {
-                        d[c] = r[c] * atmos;
-                    }
-                }
-            }
-        });
         if (blur_width > 0.0)
         {
             const double amount = core::blur::amount_px(blur_width, args.geometry);
@@ -230,20 +216,27 @@ namespace functional_fx_suite::effects::edgerays
 
         // light rays take Rays Color and alpha from their brightest channel; dark rays take its inverse
         const core::image& light = rays.view();
-        core::buffer dark_rays(light.bounds, 4);
+        const core::buffer dark_rays = dark ? core::buffer::uninitialized(light.bounds, 4) : core::buffer{};
         const auto& color = v.vec(p::rays_color);
         const auto affect_alpha = v.scalar_f(p::affect_alpha);
-        core::parallel::for_pixels(light.bounds, [&](int x, int y) {
-            float* l = light.at(x, y);
-            float* d = dark_rays.view().at(x, y);
-            float brightest = 0.0f;
-            for (int c = 0; c < 3; ++c)
+        core::rows::each(light.bounds, [&](int y) {
+            using core::simd::f4;
+            const f4 paint{static_cast<float>(color[0]), static_cast<float>(color[1]), static_cast<float>(color[2]),
+                           0.0f};
+            float* l = light.at(light.bounds.x0, y);
+            float* d = dark ? dark_rays.view().at(light.bounds.x0, y) : nullptr;
+            for (int x = 0; x < light.bounds.width(); ++x, l += 4)
             {
-                d[c] = static_cast<float>(1.0 - color[c]) * l[c];
-                l[c] *= static_cast<float>(color[c]);
-                brightest = std::max(brightest, l[c]);
+                const f4 ray = core::simd::load4(l);
+                if (d != nullptr)
+                {
+                    core::simd::store4(d + (static_cast<std::ptrdiff_t>(x) * 4), ray * (1.0f - paint));
+                }
+                const f4 lit = ray * paint;
+                core::simd::store4(l, lit);
+                const float brightest = std::max(std::max(lit[0], lit[1]), std::max(lit[2], 0.0f));
+                l[3] = std::min(brightest, 1.0f) * affect_alpha;
             }
-            l[3] = std::clamp(brightest, 0.0f, 1.0f) * affect_alpha;
         });
         if (show == 2)
         {

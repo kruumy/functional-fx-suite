@@ -35,10 +35,9 @@ namespace functional_fx_suite::core::retime
         [[nodiscard]] int last() const;
         // frame_offsets for it: first() to last() but the current frame
         [[nodiscard]] std::vector<int> offsets() const;
-        // how much of frame `n` a pixel `shift` frames from now gets
-        [[nodiscard]] double weight(double shift, int n) const;
     };
 
-    // dst = each pixel the clip shift(x, y) frames from now, clamped into s; missing frames are transparent
-    void render_shifts(const render_args& args, const span& s, const std::function<double(int, int)>& shift);
+    // dst = each pixel the clip some frames from now, clamped into s; missing frames are transparent. shifts(y, out)
+    // fills out with that distance for the pixels of row y of dst.
+    void render_shifts(const render_args& args, const span& s, const std::function<void(int y, float* out)>& shifts);
 } // namespace functional_fx_suite::core::retime

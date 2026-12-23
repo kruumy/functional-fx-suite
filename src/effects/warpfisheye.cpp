@@ -49,7 +49,7 @@ namespace functional_fx_suite::effects::warpfisheye
         const double amount = v.scalar(p::amount);
         // positive amounts also zoom out so the frame edges stay near the edges
         const double zoom = v.scalar(p::z_dist) / (1.0 + std::max(0.0, amount));
-        const double turns = v.scalar(p::rotate) / -360.0;
+        const core::warp::rotation turn(v.scalar(p::rotate) / -360.0);
         const core::warp::vec2 origin{center[0] - v.scalar(p::shift_orig_x), center[1] - v.scalar(p::shift_orig_y)};
         const core::buffer matte = core::mask::build(args, core::mask::luma_or_alpha(v.choice(p::matte_use)),
                                                      v.scalar(p::blur_matte), v.toggle(p::invert_matte));
@@ -57,7 +57,7 @@ namespace functional_fx_suite::effects::warpfisheye
         const core::buffer field = core::warp::field(args, [&](int x, int y, const core::warp::vec2& xy) {
             const core::warp::vec2 d{xy[0] - center[0], xy[1] - center[1]};
             const double k = (1.0 + (d[0] * d[0] + d[1] * d[1]) * amount) * zoom;
-            const auto r = core::warp::rotate({d[0] * k, d[1] * k}, turns);
+            const auto r = turn({d[0] * k, d[1] * k});
             const double m = core::warp::matte(matte.view(), x, y);
             return core::warp::vec2{xy[0] + (r[0] + origin[0] - xy[0]) * m, xy[1] + (r[1] + origin[1] - xy[1]) * m};
         });

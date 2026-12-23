@@ -1,10 +1,10 @@
 #include "effects/bitshift.hpp"
 #include "core/color.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace functional_fx_suite::effects::bitshift
@@ -56,34 +56,40 @@ namespace functional_fx_suite::effects::bitshift
         const int rotate = v.whole(p::rotate);
         const int spread = v.whole(p::channel_spread);
         const auto amount = v.scalar_f(p::amount);
-        // rotation within the channel's bits, so the bits that fall off one end come back at the other
-        const auto rotl = [&](std::uint32_t q, int by) {
-            const int r = ((by % bits) + bits) % bits;
-            return r == 0 ? q : ((q << r) | (q >> (bits - r))) & top;
-        };
-
+        // rotation within the channel's bits, so the bits that fall off one end come back at the other: up by `left`
+        // and down by the rest, which is all of them when nothing turns
+        std::array<std::uint32_t, 3> left{};
+        for (int c = 0; c < 3; ++c)
+        {
+            left[c] = static_cast<std::uint32_t>((((rotate + (c * spread)) % bits) + bits) % bits);
+        }
         const core::image& src = args.src;
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!src.bounds.contains(x, y))
+        const core::rect in = core::rows::clear_outside(dst, src.bounds);
+        core::rows::each(in, [&](int y) {
+            const float* s = src.at(in.x0, y);
+            float* d = dst.at(in.x0, y);
+            const float inv_max = 1.0f / max;
+            // blended from the value as it is, so Amount 0 passes it through to the last bit
+            const auto turn = [&](float value, float a, float inv, std::uint32_t up) {
+                const float straight = value * inv;
+                const auto q = static_cast<std::uint32_t>(
+                    static_cast<std::int32_t>((std::clamp(straight, 0.0f, 1.0f) * max) + 0.5f));
+                const std::uint32_t x = q ^ xor_bits;
+                const std::uint32_t turned = ((x << up) | (x >> (static_cast<std::uint32_t>(bits) - up))) & keep;
+                return core::color::lerp(a > 0.0f ? value : 0.0f,
+                                         static_cast<float>(static_cast<std::int32_t>(turned)) * inv_max * a, amount);
+            };
+            for (std::ptrdiff_t x = 0; x < static_cast<std::ptrdiff_t>(in.width()) * 4; x += 4)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
+                const float a = s[x + 3];
+                const float inv = a > 0.0f ? 1.0f / a : 0.0f;
+                d[x] = turn(s[x], a, inv, left[0]);
+                d[x + 1] = turn(s[x + 1], a, inv, left[1]);
+                d[x + 2] = turn(s[x + 2], a, inv, left[2]);
+                d[x + 3] = a;
             }
-            const float* s = src.at(x, y);
-            const float a = s[3];
-            const float inv = a > 0.0f ? 1.0f / a : 0.0f;
-            for (int c = 0; c < 3; ++c)
-            {
-                const float straight = s[c] * inv;
-                auto q = static_cast<std::uint32_t>(std::lround(std::clamp(straight, 0.0f, 1.0f) * max));
-                q = rotl(q ^ xor_bits, rotate + (c * spread)) & keep;
-                d[c] = core::color::lerp(straight, static_cast<float>(q) / max, amount) * a;
-            }
-            d[3] = a;
         });
-
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),
                           v.toggle(p::invert_mask));
     }

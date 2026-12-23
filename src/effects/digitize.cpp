@@ -1,8 +1,9 @@
 #include "effects/digitize.hpp"
 #include "core/blur.hpp"
 #include "core/color.hpp"
+#include "core/fastmath.hpp"
 #include "core/mask.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/sample.hpp"
 #include <algorithm>
 #include <array>
@@ -201,36 +202,47 @@ namespace functional_fx_suite::effects::digitize
             const auto i = static_cast<std::size_t>(r);
             starts[i] = std::min(starts[i], starts[i + 1]);
         }
-        std::vector<int> col(static_cast<std::size_t>(b.width()));
-        for (int x = b.x0; x < b.x1; ++x)
+        // the same for its columns
+        std::vector<int> edges(static_cast<std::size_t>(out.cols) + 1, b.x1);
+        for (int x = b.x1 - 1; x >= b.x0; --x)
         {
-            col[static_cast<std::size_t>(x - b.x0)] = out.col_of(x);
+            edges[static_cast<std::size_t>(out.col_of(x))] = x;
+        }
+        for (int c = out.cols - 1; c >= 0; --c)
+        {
+            const auto i = static_cast<std::size_t>(c);
+            edges[i] = std::min(edges[i], edges[i + 1]);
         }
         out.means.resize(static_cast<std::size_t>(out.rows) * out.cols);
         core::parallel::for_range(0, out.rows, [&](int begin, int end) {
-            std::vector<std::array<double, 5>> sums(static_cast<std::size_t>(out.cols));
+            std::vector<std::array<double, 4>> sums(static_cast<std::size_t>(out.cols));
             for (int r = begin; r < end; ++r)
             {
-                std::ranges::fill(sums, std::array<double, 5>{});
-                for (int y = starts[static_cast<std::size_t>(r)]; y < starts[static_cast<std::size_t>(r) + 1]; ++y)
+                std::ranges::fill(sums, std::array<double, 4>{});
+                const int y0 = starts[static_cast<std::size_t>(r)];
+                const int y1 = starts[static_cast<std::size_t>(r) + 1];
+                for (int y = y0; y < y1; ++y)
                 {
-                    for (int x = b.x0; x < b.x1; ++x)
+                    for (std::size_t c = 0; c < sums.size(); ++c)
                     {
-                        const float* px = img.at(x, y);
-                        auto& sum = sums[static_cast<std::size_t>(col[static_cast<std::size_t>(x - b.x0)])];
-                        for (std::size_t c = 0; c < 4; ++c)
+                        core::simd::f4 sum{};
+                        for (int x = edges[c]; x < edges[c + 1]; ++x)
                         {
-                            sum[c] += px[c];
+                            sum += core::simd::load4(img.at(x, y));
                         }
-                        sum[4] += 1.0;
+                        for (int k = 0; k < 4; ++k)
+                        {
+                            sums[c][k] += sum[k];
+                        }
                     }
                 }
                 for (std::size_t c = 0; c < sums.size(); ++c)
                 {
+                    const double count = static_cast<double>(y1 - y0) * (edges[c + 1] - edges[c]);
                     auto& mean = out.means[(static_cast<std::size_t>(r) * out.cols) + c];
                     for (std::size_t k = 0; k < 4; ++k)
                     {
-                        mean[k] = sums[c][4] > 0.0 ? static_cast<float>(sums[c][k] / sums[c][4]) : 0.0f;
+                        mean[k] = count > 0.0 ? static_cast<float>(sums[c][k] / count) : 0.0f;
                     }
                 }
             }
@@ -256,32 +268,40 @@ namespace functional_fx_suite::effects::digitize
             dy = -std::cos(a) * frequency / f.width;
         }
 
-        [[nodiscard]] float at(double x, double y) const
+        // out[i] = the pattern at (x[i], y[i])
+        FFX_INLINE void row(const double* x, const double* y, float* out, int n) const
         {
-            const double c = std::cos(2.0 * std::numbers::pi * ((x - cx) * dx + (y - cy) * dy));
-            const double shaped = sharpness < 1.0 ? std::copysign(std::pow(std::abs(c), sharpness), c)
-                                                  : c + (1.0 - c) * (sharpness - 1.0);
-            return static_cast<float>(0.5 + 0.5 * shaped);
+            const auto sharp = static_cast<float>(sharpness);
+            for (int i = 0; i < n; ++i)
+            {
+                out[i] = core::fastmath::cos_turns(((x[i] - cx) * dx) + ((y[i] - cy) * dy));
+            }
+            for (int i = 0; sharp < 1.0f && i < n; ++i)
+            {
+                const float shaped = core::fastmath::pow(std::abs(out[i]), sharp);
+                // 0 to the power of 0 is 1
+                const float solid = sharp == 0.0f ? 1.0f : shaped;
+                out[i] = out[i] < 0.0f ? -solid : solid;
+            }
+            for (int i = 0; i < n; ++i)
+            {
+                const float lifted = sharp < 1.0f ? out[i] : out[i] + ((1.0f - out[i]) * (sharp - 1.0f));
+                out[i] = 0.5f + (0.5f * lifted);
+            }
         }
     };
 
-    // color dodge on straight color; never darkens, saturates at 1 unless already brighter
-    static float dodge(float base, float blend)
-    {
-        const float b = std::max(base, 0.0f);
-        return blend >= 1.0f ? std::max(b, 1.0f) : std::max(b, std::min(b / (1.0f - blend), 1.0f));
-    }
-
     static core::buffer smoothed(const core::image& img, double amount)
     {
-        core::buffer out = core::buffer::copy_of(img);
-        core::blur::gaussian(out.view(), amount, amount, core::blur::edge::reflect);
+        core::buffer out = core::buffer::uninitialized(img.bounds, 4);
+        core::blur::gaussian(img, out.view(), amount, amount, core::blur::edge::reflect, 4);
         return out;
     }
 
-    static core::sample::pixel straight(const core::sample::pixel& s)
+    FFX_INLINE static core::simd::f4 straight(const core::simd::f4& s)
     {
-        return s[3] > 0.0f ? core::sample::pixel{s[0] / s[3], s[1] / s[3], s[2] / s[3], s[3]} : core::sample::pixel{};
+        const float a = s[3];
+        return a > 0.0f ? core::simd::with_alpha(s * (1.0f / a), s) : core::simd::f4{};
     }
 
     static void render(const core::render_args& args)
@@ -321,11 +341,15 @@ namespace functional_fx_suite::effects::digitize
         if (strength[1] > 0.0f)
         {
             wavy = smoothed(frames[1], amount(p::wavy_smooth));
-            displace = core::buffer(frames[1].bounds, 1);
+            displace = core::buffer::uninitialized(frames[1].bounds, 1);
             const core::image& d = displace.view();
-            core::parallel::for_pixels(d.bounds, [&](int x, int y) {
-                const float* s = frames[1].at(x, y);
-                *d.at(x, y) = core::color::luma(s[0], s[1], s[2]);
+            core::rows::each(d.bounds, [&](int y) {
+                const float* s = frames[1].at(d.bounds.x0, y);
+                float* l = d.at(d.bounds.x0, y);
+                for (int x = 0; x < d.bounds.width(); ++x)
+                {
+                    l[x] = core::color::luma(s[x * 4], s[(x * 4) + 1], s[(x * 4) + 2]);
+                }
             });
             core::blur::gaussian(d, amount(p::wavy_displace_smooth), amount(p::wavy_displace_smooth),
                                  core::blur::edge::reflect);
@@ -346,77 +370,139 @@ namespace functional_fx_suite::effects::digitize
         const float offset = v.scalar_f(p::horizontal_offset);
 
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            const double cx = x + 0.5;
-            const double cy = y + 0.5;
+        const int w = dst.bounds.width();
+        // each pixel's block, or -1 off the grid
+        std::vector<int> column(static_cast<std::size_t>(std::max(w, 0)));
+        for (int x = 0; x < w; ++x)
+        {
+            const int c = pix.col_of(dst.bounds.x0 + x);
+            column[static_cast<std::size_t>(x)] = c >= 0 && c < pix.cols ? c : -1;
+        }
+        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+            using core::simd::f4;
+            const core::memory::scratch<double> at(static_cast<std::size_t>(w) * 2);
+            const core::memory::scratch<float> work(static_cast<std::size_t>(w) * 14);
+            double* px = at.data();
+            double* py = px + w;
+            float* line = work.data();
+            float* bend = line + w;
             // each layer as premultiplied color, already scaled by its strength
-            core::sample::pixel p_layer = pix.at(x, y);
-            for (float& c : p_layer)
+            float* p_layer = bend + w;
+            float* w_layer = p_layer + (static_cast<std::ptrdiff_t>(w) * 4);
+            float* h_layer = w_layer + (static_cast<std::ptrdiff_t>(w) * 4);
+            const f4 paint = color_luma > 0.0f
+                                 ? f4{color[0] / color_luma, color[1] / color_luma, color[2] / color_luma, 0.0f}
+                                 : f4{};
+            for (int y = y_begin; y < y_end; ++y)
             {
-                c *= strength[0];
-            }
-            core::sample::pixel w_layer{};
-            if (const core::image* w = wavy.view_if_set(); w != nullptr)
-            {
-                // the lines and the smoothed frame both bent by the frame's smoothed luma
-                const float* lum = core::sample::nearest(displace.view(), cx, cy);
-                const double n = lum != nullptr ? *lum - 0.5 : 0.0;
-                const double qx = cx + n * shift_x;
-                const double qy = cy - n * shift_y;
-                const core::sample::pixel s = straight(core::sample::bilinear(*w, qx, qy, core::sample::wrap::reflect));
-                // the frame's brightness in lines, recolored to Color at the same luma
-                const float l = core::color::luma(s[0], s[1], s[2]) * wavy_lines.at(qx, qy);
-                const float a = s[3] * strength[1];
-                for (std::size_t k = 0; k < 3; ++k)
+                const double cy = y + 0.5;
+                const int block_row = pix.row_of(y);
+                const bool on_grid = block_row >= 0 && block_row < pix.rows;
+                for (int x = 0; x < w; ++x)
                 {
-                    w_layer[k] = (color_luma > 0.0f ? l * color[k] / color_luma : 0.0f) * a;
+                    const int c = column[static_cast<std::size_t>(x)];
+                    const f4 mean =
+                        on_grid && c >= 0
+                            ? core::simd::load4(pix.means[(static_cast<std::size_t>(block_row) * pix.cols) + c].data())
+                            : f4{};
+                    core::simd::store4(p_layer + (static_cast<std::ptrdiff_t>(x) * 4), mean * strength[0]);
                 }
-                w_layer[3] = a;
-            }
-            core::sample::pixel h_layer{};
-            if (const core::image* h = horizontal.view_if_set(); h != nullptr)
-            {
-                const float* hs = core::sample::nearest(*h, cx, cy);
-                const core::sample::pixel s =
-                    hs != nullptr ? straight({hs[0], hs[1], hs[2], hs[3]}) : core::sample::pixel{};
-                const float line = std::clamp(((1.0f - horizontal_lines.at(cx, cy)) * brightness) + offset, 0.0f, 1.0f);
-                const float a = s[3] * strength[2];
-                for (std::size_t k = 0; k < 3; ++k)
+                std::fill_n(w_layer, static_cast<std::ptrdiff_t>(w) * 8, 0.0f);
+                if (const core::image* waves = wavy.view_if_set(); waves != nullptr)
                 {
-                    h_layer[k] = s[k] * line * a;
+                    // the lines and the smoothed frame both bent by the frame's smoothed luma
+                    const core::rect known = displace.view().bounds.intersected(dst.bounds);
+                    std::fill_n(bend, w, 0.0f);
+                    if (!known.empty() && y >= known.y0 && y < known.y1)
+                    {
+                        const float* lum = displace.view().at(known.x0, y);
+                        float* n = bend + (known.x0 - dst.bounds.x0);
+                        for (int x = 0; x < known.width(); ++x)
+                        {
+                            n[x] = lum[x] - 0.5f;
+                        }
+                    }
+                    for (int x = 0; x < w; ++x)
+                    {
+                        px[x] = dst.bounds.x0 + x + 0.5 + (bend[x] * shift_x);
+                        py[x] = cy - (bend[x] * shift_y);
+                    }
+                    wavy_lines.row(px, py, line, w);
+                    for (int x = 0; x < w; ++x)
+                    {
+                        const f4 s =
+                            straight(core::sample::bilinear4(*waves, px[x], py[x], core::sample::wrap::reflect));
+                        // the frame's brightness in lines, recolored to Color at the same luma
+                        const float l = core::color::luma(s[0], s[1], s[2]) * line[x];
+                        const float a = s[3] * strength[1];
+                        const f4 alpha{0.0f, 0.0f, 0.0f, a};
+                        core::simd::store4(w_layer + (static_cast<std::ptrdiff_t>(x) * 4), (paint * (l * a)) + alpha);
+                    }
                 }
-                h_layer[3] = a;
-            }
-
-            const auto put = [d](const core::sample::pixel& c) { std::copy_n(c.begin(), 4, d); };
-            if (shown != view::result)
-            {
-                put(shown == view::pixelation ? p_layer : shown == view::wavy ? w_layer : h_layer);
-                return;
-            }
-
-            const float* s = core::sample::nearest(args.src, cx, cy);
-            core::sample::pixel c = s != nullptr ? core::sample::pixel{s[0], s[1], s[2], s[3]} : core::sample::pixel{};
-            for (std::size_t k = 0; k < 4; ++k)
-            {
-                c[k] = p_layer[k] + (c[k] * (1.0f - p_layer[3]));
-            }
-            // the lines dodge the color under them by their alpha, keeping its alpha
-            for (const core::sample::pixel* layer : {&w_layer, &h_layer})
-            {
-                const float la = (*layer)[3];
-                if (la <= 0.0f || c[3] <= 0.0f)
+                const core::image* h = horizontal.view_if_set();
+                const core::rect lined = h != nullptr ? h->bounds.intersected(dst.bounds) : core::rect{};
+                if (!lined.empty() && y >= lined.y0 && y < lined.y1)
                 {
+                    const int n = lined.width();
+                    for (int x = 0; x < n; ++x)
+                    {
+                        px[x] = lined.x0 + x + 0.5;
+                        py[x] = cy;
+                    }
+                    horizontal_lines.row(px, py, line, n);
+                    const float* s = h->at(lined.x0, y);
+                    float* o = h_layer + (static_cast<std::ptrdiff_t>(lined.x0 - dst.bounds.x0) * 4);
+                    for (int x = 0; x < n; ++x)
+                    {
+                        const f4 c = core::simd::load4(s + (static_cast<std::ptrdiff_t>(x) * 4));
+                        // straight times alpha: nothing where there is no alpha
+                        const float k = c[3] > 0.0f ? strength[2] : 0.0f;
+                        const float lit = std::clamp(((1.0f - line[x]) * brightness) + offset, 0.0f, 1.0f);
+                        core::simd::store4(o + (static_cast<std::ptrdiff_t>(x) * 4),
+                                           core::simd::with_alpha(c * (lit * k), c * k));
+                    }
+                }
+                float* d = dst.at(dst.bounds.x0, y);
+                if (shown != view::result)
+                {
+                    std::copy_n(shown == view::pixelation ? p_layer
+                                : shown == view::wavy     ? w_layer
+                                                          : h_layer,
+                                static_cast<std::ptrdiff_t>(w) * 4, d);
                     continue;
                 }
-                for (std::size_t k = 0; k < 3; ++k)
+                for (int x = 0; x < w; ++x)
                 {
-                    const float dodged = dodge(c[k] / c[3], (*layer)[k] / la) * c[3];
-                    c[k] = core::color::lerp(c[k], dodged, la);
+                    const std::ptrdiff_t i = static_cast<std::ptrdiff_t>(x) * 4;
+                    const int sx = dst.bounds.x0 + x;
+                    const f4 under = args.src.bounds.contains(sx, y) ? core::simd::load4(args.src.at(sx, y)) : f4{};
+                    const f4 over = core::simd::load4(p_layer + i);
+                    f4 c = over + (under * (1.0f - over[3]));
+                    // the lines dodge the color under them by their alpha, keeping its alpha
+                    const float a = c[3];
+                    const f4 one = f4{} + 1.0f;
+                    for (const float* layer : {w_layer + i, h_layer + i})
+                    {
+                        const float la = layer[3];
+                        if (la <= 0.0f || a <= 0.0f)
+                        {
+                            continue;
+                        }
+                        // color dodge on straight color; never darkens, saturates at 1 unless already brighter
+                        const f4 base = core::simd::max(c * (1.0f / a), f4{});
+                        const f4 blend = core::simd::load4(layer) * (1.0f / la);
+                        constexpr float LEAST = 1e-20f;
+                        const f4 room = core::simd::max(one - blend, f4{} + LEAST);
+                        const f4 dodged = core::simd::max(base, core::simd::min(base / room, one)) * a;
+                        const f4 full = core::simd::max(base, one) * a;
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            c[k] = core::color::lerp(c[k], blend[k] >= 1.0f ? full[k] : dodged[k], la);
+                        }
+                    }
+                    core::simd::store4(d + i, c);
                 }
             }
-            put(c);
         });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::matte_use)), v.scalar(p::blur_matte),

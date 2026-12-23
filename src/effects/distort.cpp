@@ -46,18 +46,12 @@ namespace functional_fx_suite::effects::distort
         const core::buffer lens = core::warp::lens(args, blur_lens, v.scalar(p::amount) * (blur_lens + 0.1));
         const core::buffer matte = core::mask::build(args, core::mask::luma_or_alpha(v.choice(p::matte_use)),
                                                      v.scalar(p::blur_matte), v.toggle(p::invert_matte));
-        const double fine = v.toggle(p::fine) ? 0.01 : 1.0;
-        const core::warp::vec2 rel{v.scalar(p::amount_rel_x), v.scalar(p::amount_rel_y)};
-        const double turns = v.scalar(p::rotate_warp_dir) / 360.0;
-
-        const core::buffer field = core::warp::field(args, [&](int x, int y, const core::warp::vec2& xy) {
-            const auto g = core::warp::lens_gradient(lens.view(), x, y);
-            const auto d = core::warp::rotate({rel[0] * g[0], rel[1] * g[1]}, turns);
-            const double k = fine * core::warp::matte(matte.view(), x, y);
-            return core::warp::vec2{xy[0] + k * d[0], xy[1] + k * d[1]};
-        });
+        const float fine = v.toggle(p::fine) ? 0.01f : 1.0f;
+        const core::buffer offsets =
+            core::warp::offsets(args, lens.view(), {v.scalar(p::amount_rel_x), v.scalar(p::amount_rel_y)},
+                                core::warp::rotation(v.scalar(p::rotate_warp_dir) / 360.0), matte.view());
         const core::warp::source src(args.src, static_cast<core::sample::wrap>(v.choice(p::wrap)), v.toggle(p::filter));
-        core::warp::apply(args, field.view(), src);
+        core::warp::apply_rows(args, core::warp::offset_rows{&offsets.view(), fine}, src);
     }
 
     const core::effect& get()

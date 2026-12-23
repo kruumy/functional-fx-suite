@@ -8,87 +8,13 @@ namespace functional_fx_suite::core::warp
     static constexpr int MAX_LEVELS = 16;
 
     source::source(const image& src, sample::wrap mode, bool filter)
-        : src_(&src), mode_(mode), pyramid_(src, MAX_LEVELS), filter_(filter)
+        : pyramid_(src, MAX_LEVELS), mode_(mode), filter_(filter)
     {
-    }
-
-    sample::pixel source::at(const vec2& px, double footprint) const
-    {
-        if (!filter_ || footprint <= 1.0)
-        {
-            return sample::bilinear(*src_, px[0], px[1], mode_);
-        }
-        return at_level(px, std::log2(footprint));
-    }
-
-    sample::pixel source::at_level(const vec2& px, double level) const
-    {
-        level = std::clamp(level, 0.0, static_cast<double>(pyramid_.levels() - 1));
-        const int l0 = static_cast<int>(level);
-        const auto t = static_cast<float>(level - l0);
-        sample::pixel a = pyramid_.lookup_level(px[0], px[1], l0, mode_);
-        if (t > 0.0f)
-        {
-            const sample::pixel b = pyramid_.lookup_level(px[0], px[1], l0 + 1, mode_);
-            for (int c = 0; c < 4; ++c)
-            {
-                a[c] += (b[c] - a[c]) * t;
-            }
-        }
-        return a;
-    }
-
-    double footprint(const image& field, int x, int y)
-    {
-        const vec2 p = at(field, x, y);
-        const rect& b = field.bounds;
-        const vec2 px = at(field, std::min(x + 1, b.x1 - 1), y);
-        const vec2 py = at(field, x, std::min(y + 1, b.y1 - 1));
-        return std::max(std::hypot(px[0] - p[0], px[1] - p[1]), std::hypot(py[0] - p[0], py[1] - p[1]));
     }
 
     void apply(const render_args& args, const image& field, const source& s)
     {
-        const image& dst = args.dst;
-        parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            const sample::pixel px = s.at(at(field, x, y), footprint(field, x, y));
-            std::copy(px.begin(), px.end(), dst.at(x, y));
-        });
-    }
-
-    sample::pixel line(const source& s, const vec2& p0, const vec2& p1, double e0, double e1, int res_level)
-    {
-        // one texel per tap; past MAX_TAPS a coarser level keeps the taps a texel apart
-        constexpr int MAX_TAPS = 64;
-        const double length = std::hypot(p1[0] - p0[0], p1[1] - p0[1]);
-        double level = res_level;
-        double texels = length / std::exp2(level);
-        if (texels > MAX_TAPS - 1)
-        {
-            level += std::log2(texels / (MAX_TAPS - 1));
-            texels = MAX_TAPS - 1;
-        }
-        const int taps = static_cast<int>(std::ceil(texels)) + 1;
-        sample::pixel sum{};
-        double weights = 0.0;
-        for (int i = 0; i < taps; ++i)
-        {
-            const double f = taps > 1 ? static_cast<double>(i) / (taps - 1) : 0.5;
-            const double w = e0 + (e1 - e0) * f;
-            const vec2 p{p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f};
-            const sample::pixel px = level > 0.0 ? s.at_level(p, level) : s.at(p, 1.0);
-            for (int c = 0; c < 4; ++c)
-            {
-                sum[c] += static_cast<float>(w) * px[c];
-            }
-            weights += w;
-        }
-        const auto inv = static_cast<float>(weights != 0.0 ? 1.0 / weights : 0.0);
-        for (float& c : sum)
-        {
-            c *= inv;
-        }
-        return sum;
+        apply_rows(args, field_rows{&field}, s);
     }
 
     buffer lens(const render_args& args, double blur, double scale)
@@ -115,8 +41,74 @@ namespace functional_fx_suite::core::warp
         return {gx, gy};
     }
 
-    rgb_weights spectrum(int steps, std::span<const std::array<double, 3>, 3> colors, bool white_balance,
-                         double brightness)
+    buffer offsets(const render_args& args, const image& lens, const vec2& rel, const rotation& turn,
+                   const image& matte)
+    {
+        const rect& d = args.dst.bounds;
+        const rect area{d.x0, d.y0, d.x1 + 1, d.y1 + 1};
+        buffer out = buffer::uninitialized(area, 2);
+        // xy units to pixels, y down
+        const double unit = args.geometry.width / XY_PER_FRAME_UNIT;
+        const vec2 col0 = turn({rel[0] * unit, 0.0});
+        const vec2 col1 = turn({0.0, rel[1] * unit});
+        const std::array<float, 4> m{static_cast<float>(col0[0]), static_cast<float>(col1[0]),
+                                     static_cast<float>(-col0[1]), static_cast<float>(-col1[1])};
+        const rect& b = lens.bounds;
+        // the columns with a neighbour on either side
+        const int x0 = std::clamp(b.x0 + 1, area.x0, area.x1);
+        const int x1 = b.empty() ? x0 : std::clamp(b.x1 - 1, x0, area.x1);
+        parallel::for_range(area.y0, area.y1, [&](int y_begin, int y_end) {
+            for (int y = y_begin; y < y_end; ++y)
+            {
+                float* o = out.view().row(y);
+                const auto edge = [&](int x) {
+                    const vec2 g = lens_gradient(lens, x, y);
+                    const auto gx = static_cast<float>(g[0]);
+                    const auto gy = static_cast<float>(g[1]);
+                    o[2 * x] = (m[0] * gx) + (m[1] * gy);
+                    o[(2 * x) + 1] = (m[2] * gx) + (m[3] * gy);
+                };
+                for (int x = area.x0; x < x0; ++x)
+                {
+                    edge(x);
+                }
+                if (x0 < x1)
+                {
+                    const int at = std::clamp(y, b.y0, b.y1 - 1);
+                    const int above = std::max(at - 1, b.y0);
+                    const int below = std::min(at + 1, b.y1 - 1);
+                    const float* c = lens.row(at);
+                    const float* up = lens.row(above);
+                    const float* down = lens.row(below);
+                    const float k = below - above == 1 ? 2.0f : 1.0f;
+                    for (int x = x0; x < x1; ++x)
+                    {
+                        const float gx = c[x + 1] - c[x - 1];
+                        const float gy = (up[x] - down[x]) * k;
+                        o[2 * x] = (m[0] * gx) + (m[1] * gy);
+                        o[(2 * x) + 1] = (m[2] * gx) + (m[3] * gy);
+                    }
+                }
+                for (int x = x1; x < area.x1; ++x)
+                {
+                    edge(x);
+                }
+                if (matte.data != nullptr)
+                {
+                    for (int x = area.x0; x < area.x1; ++x)
+                    {
+                        const float k = warp::matte(matte, x, y);
+                        o[2 * x] *= k;
+                        o[(2 * x) + 1] *= k;
+                    }
+                }
+            }
+        });
+        return out;
+    }
+
+    step_weights spectrum(int steps, std::span<const std::array<double, 3>, 3> colors, bool white_balance,
+                          double brightness)
     {
         steps = std::max(steps, 2);
         // color1 at the first step, color2 halfway, color3 at the last
@@ -129,7 +121,7 @@ namespace functional_fx_suite::core::warp
         // default colors add up to white and custom ones keep their tint
         static constexpr std::array<std::array<double, 3>, 3> PRIMARIES{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         const std::span<const std::array<double, 3>, 3> norm = white_balance ? colors : std::span{PRIMARIES};
-        rgb_weights w(static_cast<std::size_t>(steps));
+        step_weights w(static_cast<std::size_t>(steps));
         for (int c = 0; c < 3; ++c)
         {
             double total = 0.0;
@@ -143,26 +135,7 @@ namespace functional_fx_suite::core::warp
                 w[i][c] = static_cast<float>(ramp(colors, i, c) * k);
             }
         }
+        std::ranges::for_each(w, [steps](std::array<float, 4>& i) { i[3] = 1.0f / static_cast<float>(steps); });
         return w;
-    }
-
-    sample::pixel chroma(const source& s, const vec2& p0, const vec2& p1, double fp0, double fp1,
-                         const rgb_weights& weights)
-    {
-        sample::pixel out{};
-        const int n = static_cast<int>(weights.size());
-        for (int i = 0; i < n; ++i)
-        {
-            const double f = static_cast<double>(i) / (n - 1);
-            const vec2 p{p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f};
-            const sample::pixel px = s.at(p, fp0 + (fp1 - fp0) * f);
-            for (int c = 0; c < 3; ++c)
-            {
-                out[c] += px[c] * weights[i][c];
-            }
-            out[3] += px[3];
-        }
-        out[3] /= static_cast<float>(n);
-        return out;
     }
 } // namespace functional_fx_suite::core::warp

@@ -1,6 +1,6 @@
 #include "effects/tiltshift.hpp"
 #include "core/blur.hpp"
-#include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include "core/zdepth.hpp"
 #include <algorithm>
 #include <array>
@@ -61,12 +61,21 @@ namespace functional_fx_suite::effects::tiltshift
         const double half_width = v.scalar(p::focus_width) / 2.0;
         const double falloff = v.scalar(p::falloff);
 
-        const core::buffer z(b, 1);
-        core::parallel::for_pixels(b, [&](int x, int y) {
-            const double dx = g.to_nx(x + 0.5) - cx;
+        const core::buffer z = core::buffer::uninitialized(b, 1);
+        core::rows::each(b, [&](int y) {
             const double dy = g.to_ny(y + 0.5) - cy;
-            const double d = radial ? std::hypot(dx, dy) : std::abs((dx * nx) + (dy * ny));
-            *z.view().at(x, y) = static_cast<float>(std::clamp((d - half_width) / falloff, 0.0, 1.0));
+            const double from = g.to_nx(b.x0 + 0.5) - cx;
+            const double step = 1.0 / g.width;
+            const auto start = static_cast<float>(half_width);
+            const auto slope = static_cast<float>(1.0 / falloff);
+            float* o = z.view().at(b.x0, y);
+            for (int x = 0; x < b.width(); ++x)
+            {
+                const double dx = from + (step * x);
+                const auto line = static_cast<float>(std::abs((dx * nx) + (dy * ny)));
+                const auto ring = static_cast<float>(std::sqrt((dx * dx) + (dy * dy)));
+                o[x] = std::clamp(((radial ? ring : line) - start) * slope, 0.0f, 1.0f);
+            }
         });
         if (v.choice(p::show) == 1)
         {
@@ -76,9 +85,12 @@ namespace functional_fx_suite::effects::tiltshift
 
         const double width = core::blur::amount_px(v.scalar(p::blur_width), g);
         const core::zdepth::layers layers{.count = LAYERS, .depth_of_field = 0.0};
-        core::zdepth::composite(args, args.src, z.view(), layers, [&](const core::image& layer, double out_of_focus) {
-            core::blur::gaussian(layer, width * out_of_focus, width * out_of_focus, core::blur::edge::reflect);
-        });
+        core::zdepth::composite(args, args.src, z.view(), layers,
+                                [&](const core::image& in, const core::image& out, double out_of_focus, int y_begin,
+                                    int y_end) -> const core::image& {
+                                    return core::zdepth::blur_layer(in, out, width * out_of_focus, width * out_of_focus,
+                                                                    y_begin, y_end);
+                                });
     }
 
     const core::effect& get()

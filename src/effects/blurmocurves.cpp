@@ -54,7 +54,7 @@ namespace functional_fx_suite::effects::blurmocurves
     // the animated transform params at one moment
     struct pose
     {
-        double turns;
+        core::warp::rotation turn;
         double z_dist;
         core::warp::vec2 origin; // center - shift
     };
@@ -64,7 +64,7 @@ namespace functional_fx_suite::effects::blurmocurves
     {
         const core::param_values& v =
             args.params_at ? args.params_at(args.time + rel_frames * args.frame_duration) : *args.params;
-        return {v.scalar(p::rotate) / -360.0,
+        return {core::warp::rotation(v.scalar(p::rotate) / -360.0),
                 v.scalar(p::z_dist),
                 {center[0] - v.scalar(p::shift_x), center[1] - v.scalar(p::shift_y)}};
     }
@@ -79,8 +79,9 @@ namespace functional_fx_suite::effects::blurmocurves
         const pose from = pose_at(args, center, shift + 0.5 * duration);
         const pose to = pose_at(args, center, shift - 0.5 * duration);
         const double half_inv_z = 0.5 / v.scalar(p::z_dist);
-        const double turns = v.scalar(p::rotate) / 360.0;
-        const double bias = v.scalar(p::exposure_bias);
+        const core::warp::rotation turn(v.scalar(p::rotate) / 360.0);
+        const auto e0 = static_cast<float>(1.0 - v.scalar(p::exposure_bias));
+        const auto e1 = v.scalar_f(p::exposure_bias);
         const bool blur_only = v.toggle(p::blur_only);
         const auto brightness = v.scalar_f(p::brightness);
         const int res = v.choice(p::blur_res);
@@ -91,8 +92,8 @@ namespace functional_fx_suite::effects::blurmocurves
         core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
             const auto xy = core::warp::to_xy(f, x, y);
             const core::warp::vec2 c{xy[0] - center[0], xy[1] - center[1]};
-            const auto a = core::warp::rotate(c, from.turns);
-            const auto b = core::warp::rotate(c, to.turns);
+            const auto a = from.turn(c);
+            const auto b = to.turn(c);
             core::warp::vec2 xy0{};
             core::warp::vec2 xy1{};
             if (blur_only)
@@ -100,10 +101,8 @@ namespace functional_fx_suite::effects::blurmocurves
                 // half the path this pixel's content travels between the two poses, without applying either
                 const double kf = from.z_dist * half_inv_z;
                 const double kt = to.z_dist * half_inv_z;
-                const auto dv =
-                    core::warp::rotate({b[0] * kt - a[0] * kf + (to.origin[0] - from.origin[0]) * half_inv_z,
-                                        b[1] * kt - a[1] * kf + (to.origin[1] - from.origin[1]) * half_inv_z},
-                                       turns);
+                const auto dv = turn({b[0] * kt - a[0] * kf + (to.origin[0] - from.origin[0]) * half_inv_z,
+                                      b[1] * kt - a[1] * kf + (to.origin[1] - from.origin[1]) * half_inv_z});
                 xy0 = {xy[0] - dv[0], xy[1] - dv[1]};
                 xy1 = {xy[0] + dv[0], xy[1] + dv[1]};
             }
@@ -113,10 +112,9 @@ namespace functional_fx_suite::effects::blurmocurves
                 xy0 = {a[0] * from.z_dist + from.origin[0], a[1] * from.z_dist + from.origin[1]};
                 xy1 = {b[0] * to.z_dist + to.origin[0], b[1] * to.z_dist + to.origin[1]};
             }
-            auto px =
-                core::warp::line(src, core::warp::to_px(f, xy0), core::warp::to_px(f, xy1), 1.0 - bias, bias, res);
-            float* d = dst.at(x, y);
-            std::transform(px.begin(), px.end(), d, [brightness](float c) { return c * brightness; });
+            core::simd::store4(
+                dst.at(x, y),
+                core::warp::line(src, core::warp::to_px(f, xy0), core::warp::to_px(f, xy1), e0, e1, res) * brightness);
         });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),

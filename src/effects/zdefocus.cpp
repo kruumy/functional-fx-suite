@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 
 namespace functional_fx_suite::effects::zdefocus
 {
@@ -159,57 +160,98 @@ namespace functional_fx_suite::effects::zdefocus
         const double boost = v.scalar(p::boost_highlights);
         const float threshold = v.scalar_f(p::highlight_threshold);
         const core::zdepth::layers layers = core::zdepth::read_layers<p>(v);
+        const auto focal_f = static_cast<float>(layers.focal_depth);
+        const auto near_scale = static_cast<float>(width * layers.rel_near);
+        const auto far_scale = static_cast<float>(width * layers.rel_far);
+        const auto half_field = static_cast<float>(layers.depth_of_field / 2.0);
+        const auto strength = static_cast<float>(1000.0 * boost * boost);
         core::parallel::for_range(s.bounds.y0, s.bounds.y1, [&](int y_begin, int y_end) {
             for (int y = y_begin; y < y_end; ++y)
             {
-                for (int x = s.bounds.x0; x < s.bounds.x1; ++x)
+                float* o = s.at(s.bounds.x0, y);
+                const float* depth = z.view().at(s.bounds.x0, y);
+                const int w = s.bounds.width();
+                if (use_gamma != 1.0f)
                 {
-                    float* o = s.at(x, y);
-                    std::transform(o, o + 3, o, [use_gamma](float c) { return core::color::gamma(c, use_gamma); });
-                    // distance outside the focus zone, scaled near or far
-                    const double focus = core::zdepth::focus_distance(layers, *z.view().at(x, y));
+                    core::color::gamma_row(o, w, use_gamma);
+                }
+                if (strength == 0.0f)
+                {
+                    continue;
+                }
+                for (int x = 0; x < w; ++x)
+                {
+                    float* q = o + (static_cast<std::ptrdiff_t>(x) * 4);
+                    // blur from the distance outside the focus zone, scaled near or far
+                    const float off = depth[x] - focal_f;
+                    const float size =
+                        std::max(0.0f, std::abs(off) - half_field) * (off < 0.0f ? near_scale : far_scale);
                     // boost highlights: rgb x (1 + amount x max(0, max(rgb) - threshold))
-                    const double size = width * focus;
-                    const auto amount = static_cast<float>(1000.0 * boost * boost * size * size);
-                    const float gain = 1.0f + (amount * std::max(0.0f, std::max({o[0], o[1], o[2]}) - threshold));
-                    std::transform(o, o + 3, o, [gain](float c) { return c * gain; });
+                    const float peak = std::max(std::max(q[0], q[1]), q[2]);
+                    const float gain = 1.0f + (strength * size * size * std::max(0.0f, peak - threshold));
+                    q[0] *= gain;
+                    q[1] *= gain;
+                    q[2] *= gain;
                 }
             }
         });
-
         const auto edge = static_cast<core::fft::edge>(v.choice(p::edge_mode));
-        core::zdepth::composite(args, s, z.view(), layers, [&](const core::image& layer, double out_of_focus) {
-            const core::buffer k = core::bokeh::kernel(lens(v, args.geometry, 2.0 * width * out_of_focus));
-            if (k.view().bounds.width() > 1)
-            {
-                core::fft::convolve(layer, k.view(), edge);
-            }
-        });
-
+        const auto kernel_of = [&](double out_of_focus) {
+            return core::bokeh::kernel(lens(v, args.geometry, 2.0 * width * out_of_focus));
+        };
+        // Interp mode convolves the same image with every layer's kernel: one transform of it serves them all
+        std::optional<core::fft::convolver> shared;
+        core::zdepth::composite(
+            args, s, z.view(), layers,
+            [&](const core::image& in, const core::image& out, double out_of_focus, int y_begin,
+                int y_end) -> const core::image& {
+                const core::buffer k = kernel_of(out_of_focus);
+                const core::rect& kb = k.view().bounds;
+                if (kb.width() == 1)
+                {
+                    return in;
+                }
+                if (layers.comp)
+                {
+                    core::fft::convolver(in, kb.width() / 2, kb.height() / 2, edge).run(k.view(), out, y_begin, y_end);
+                    return out;
+                }
+                if (!shared)
+                {
+                    const core::bokeh::lens widest =
+                        lens(v, args.geometry, 2.0 * width * core::zdepth::widest_focus_distance(layers));
+                    shared.emplace(in, core::bokeh::reach(widest.radius_x, widest),
+                                   core::bokeh::reach(widest.radius_y, widest), edge);
+                }
+                shared->run(k.view(), out, y_begin, y_end);
+                return out;
+            });
         // undo the gamma, scale lights and offset darks, then mix the source back in
         const float inv_gamma = 1.0f / use_gamma;
         const float lights = v.scalar_f(p::brightness);
         const float darks = v.scalar_f(p::offset_darks);
         const float mix = v.scalar_f(p::mix_with_source);
         const core::image& dst = args.dst;
-        core::parallel::for_range(dst.bounds.y0, dst.bounds.y1, [&](int y_begin, int y_end) {
+        const core::rect overlap = args.src.bounds.intersected(dst.bounds);
+        core::parallel::for_range(overlap.y0, overlap.y1, [&](int y_begin, int y_end) {
             for (int y = y_begin; y < y_end; ++y)
             {
-                for (int x = dst.bounds.x0; x < dst.bounds.x1; ++x)
+                float* o = dst.at(overlap.x0, y);
+                const float* src = args.src.at(overlap.x0, y);
+                if (inv_gamma != 1.0f)
                 {
-                    if (!args.src.bounds.contains(x, y))
+                    core::color::gamma_row(o, overlap.width(), inv_gamma);
+                }
+                for (int x = 0; x < overlap.width(); ++x)
+                {
+                    for (int c = 0; c < 3; ++c)
                     {
-                        continue;
+                        o[c] =
+                            core::color::lerp(core::color::scale_lights_offset_darks(o[c], lights, darks), src[c], mix);
                     }
-                    float* o = dst.at(x, y);
-                    const float* src = args.src.at(x, y);
-                    for (int c = 0; c < 4; ++c)
-                    {
-                        const float d = c < 3 ? core::color::scale_lights_offset_darks(
-                                                    core::color::gamma(o[c], inv_gamma), lights, darks)
-                                              : o[c];
-                        o[c] = core::color::lerp(d, src[c], mix);
-                    }
+                    o[3] = core::color::lerp(o[3], src[3], mix);
+                    o += 4;
+                    src += 4;
                 }
             }
         });

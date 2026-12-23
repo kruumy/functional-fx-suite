@@ -2,6 +2,7 @@
 #include "core/mask.hpp"
 #include "core/noise.hpp"
 #include "core/psyko.hpp"
+#include "core/warp.hpp"
 #include <array>
 
 namespace functional_fx_suite::effects::psykoblobs
@@ -83,8 +84,16 @@ namespace functional_fx_suite::effects::psykoblobs
         const double sy = v.scalar(p::noise_shift_y);
         const int octaves = v.whole(p::noise_octaves);
         const std::uint32_t seed = core::noise::seed_bits(v.scalar(p::noise_seed));
-        core::psyko::render(args, s, [&](const core::warp::vec2& xy) {
-            return core::noise::fbm_2d(seed, (xy[0] + sx) * fx, (xy[1] + sy) * fy, octaves);
+        const core::rect& b = args.src.bounds;
+        core::psyko::render(args, s, [&](core::noise::row_noise& cache, int y, double* blobs, float* values) {
+            const core::warp::vec2 from = core::warp::to_xy(args.geometry, b.x0, y);
+            const double step = core::XY_PER_FRAME_UNIT / args.geometry.width;
+            const int n = b.width();
+            cache.fbm_2d(seed, (from[0] + sx) * fx, step * fx, (from[1] + sy) * fy, octaves, values, n);
+            for (int x = 0; x < n; ++x)
+            {
+                blobs[x] = values[x];
+            }
         });
 
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),

@@ -2,10 +2,13 @@
 #include "core/color.hpp"
 #include "core/edges.hpp"
 #include "core/mask.hpp"
+#include "core/memory.hpp"
 #include "core/parallel.hpp"
+#include "core/rows.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <numbers>
 
 namespace functional_fx_suite::effects::edgecolorize
@@ -50,13 +53,18 @@ namespace functional_fx_suite::effects::edgecolorize
     static void render(const core::render_args& args)
     {
         const core::param_values& v = *args.params;
-        const core::buffer straight = core::edges::straight_rgb(args.src);
-        const core::image& s = straight.view();
-        core::buffer luma(s.bounds, 1);
+        const core::rect& b = args.src.bounds;
+        const core::buffer luma = core::buffer::uninitialized(b, 1);
         const core::image& l = luma.view();
-        core::parallel::for_pixels(s.bounds, [&](int x, int y) {
-            const float* c = s.at(x, y);
-            *l.at(x, y) = core::color::luma(c[0], c[1], c[2]);
+        core::rows::each(b, [&](int y) {
+            const float* s = args.src.at(b.x0, y);
+            float* o = l.at(b.x0, y);
+            for (int x = 0; x < b.width(); ++x)
+            {
+                const float a = s[(x * 4) + 3];
+                const float inv = a > 0.0f ? 1.0f / a : 0.0f;
+                o[x] = core::color::luma(s[x * 4] * inv, s[(x * 4) + 1] * inv, s[(x * 4) + 2] * inv);
+            }
         });
         const double smooth = v.scalar(p::edge_smooth);
         core::edges::prepare(l, smooth, v.scalar(p::brightness) * (smooth + 0.1), args.geometry);
@@ -72,30 +80,48 @@ namespace functional_fx_suite::effects::edgecolorize
         const auto& left = v.vec(p::left);
 
         const core::image& dst = args.dst;
-        core::parallel::for_pixels(dst.bounds, [&](int x, int y) {
-            float* d = dst.at(x, y);
-            if (!args.src.bounds.contains(x, y))
+        // how far each side's color is from the background
+        const auto from_background = [&](const std::array<double, 3>& c) {
+            return std::array<float, 3>{static_cast<float>(c[0] - bg[0]), static_cast<float>(c[1] - bg[1]),
+                                        static_cast<float>(c[2] - bg[2])};
+        };
+        const std::array<float, 3> t = from_background(top);
+        const std::array<float, 3> r = from_background(right);
+        const std::array<float, 3> bt = from_background(bottom);
+        const std::array<float, 3> lf = from_background(left);
+        const std::array<float, 3> base{static_cast<float>(bg[0]), static_cast<float>(bg[1]),
+                                        static_cast<float>(bg[2])};
+        const core::rect in = core::rows::clear_outside(dst, b);
+        core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
+            const int w = b.width();
+            const core::memory::scratch<float> grad(static_cast<std::size_t>(w) * 2);
+            const float* ux = grad.data() + (in.x0 - b.x0);
+            const float* uy = ux + w;
+            for (int y = y_begin; y < y_end; ++y)
             {
-                std::fill_n(d, 4, 0.0f);
-                return;
+                core::edges::gradient_row<1>(l, y, 0, grad.data(), grad.data() + w);
+                const float* s = args.src.at(in.x0, y);
+                float* d = dst.at(in.x0, y);
+                for (int x = 0; x < in.width(); ++x)
+                {
+                    const float gx = (cos_t * ux[x]) - (sin_t * uy[x]);
+                    const float gy = (sin_t * ux[x]) + (cos_t * uy[x]);
+                    // brighter to the right lights a left-facing edge, brighter above a bottom-facing one
+                    const float to_left = std::max(gx, 0.0f);
+                    const float to_right = std::max(-gx, 0.0f);
+                    const float to_bottom = std::max(gy, 0.0f);
+                    const float to_top = std::max(-gy, 0.0f);
+                    const float a = s[(x * 4) + 3];
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        d[(x * 4) + c] =
+                            (base[c] + (lf[c] * to_left) + (r[c] * to_right) + (bt[c] * to_bottom) + (t[c] * to_top)) *
+                            a;
+                    }
+                    d[(x * 4) + 3] = a;
+                }
             }
-            const auto [ux, uy] = core::edges::gradient(l, x, y, 0);
-            const float gx = cos_t * ux - sin_t * uy;
-            const float gy = sin_t * ux + cos_t * uy;
-            // brighter to the right lights a left-facing edge, brighter above a bottom-facing one
-            const auto& horizontal = gx > 0.0f ? left : right;
-            const auto& vertical = gy > 0.0f ? bottom : top;
-            const float a = args.src.at(x, y)[3];
-            for (int c = 0; c < 3; ++c)
-            {
-                const auto b = static_cast<float>(bg[c]);
-                const float out = b + (static_cast<float>(horizontal[c]) - b) * std::abs(gx) +
-                                  (static_cast<float>(vertical[c]) - b) * std::abs(gy);
-                d[c] = out * a;
-            }
-            d[3] = a;
         });
-
         core::mask::apply(args, core::mask::luma_or_alpha(v.choice(p::mask_use)), v.scalar(p::blur_mask),
                           v.toggle(p::invert_mask));
     }

@@ -12,6 +12,7 @@ namespace functional_fx_suite::core
         int x1 = 0;
         int y1 = 0;
 
+        [[nodiscard]] constexpr bool operator==(const rect&) const = default;
         [[nodiscard]] constexpr int width() const
         {
             return x1 - x0;
