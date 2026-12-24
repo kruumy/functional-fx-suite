@@ -2077,6 +2077,18 @@ namespace functional_fx_suite::tests::effects_test
         };
         check(wobbled(0.0, 0.05).max_diff == 0.0, "f_melt Wobble leaves the clip alone at Amount 0");
         check(wobbled(0.1, 0.05).sum_diff != wobbled(0.1, 0.0).sum_diff, "f_melt Wobble sways the drips");
+        // NaN and infinities built from their bits, so fast-math builds keep them; no mode may read out of bounds
+        for (const std::uint32_t bits : {0x7fc00000U, 0x7f800000U, 0xff800000U})
+        {
+            core::buffer wild = card(64, 48);
+            wild.view().at(40, 20)[1] = std::bit_cast<float>(bits);
+            for (const double mode : {0.0, 1.0, 2.0})
+            {
+                const run_result r = run("f_melt", wild.view(), straight(mode, 0.0, 0.5));
+                check(core::finite(r.out.view().at(10, 40)[1]),
+                      std::format("f_melt mode {} renders a source holding NaN or infinity", mode));
+            }
+        }
         // white over black at row 24: Luma Weight 1 holds the black still, -1 makes it run twice as far
         core::buffer split = gray(src.view().bounds, 0.0f);
         for (int y = 0; y < 24; ++y)

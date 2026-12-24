@@ -1,6 +1,7 @@
 #include "effects/melt.hpp"
 #include "core/color.hpp"
 #include "core/fastmath.hpp"
+#include "core/finite.hpp"
 #include "core/mask.hpp"
 #include "core/noise.hpp"
 #include "core/rows.hpp"
@@ -98,6 +99,12 @@ namespace functional_fx_suite::effects::melt
             for (int x = 0; x < sw; ++x)
             {
                 l[x] = sign * core::color::luma(s[x * 4], s[(x * 4) + 1], s[(x * 4) + 2]);
+            }
+            // drip lengths come from these and index the frame, so NaN and infinity must not pass; they never win
+            constexpr float LIMIT = 1e30f;
+            for (int x = 0; x < sw; ++x)
+            {
+                l[x] = std::clamp(core::finite_or(l + x, -LIMIT), -LIMIT, LIMIT);
             }
         });
         core::parallel::for_range(in.y0, in.y1, [&](int y_begin, int y_end) {
