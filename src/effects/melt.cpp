@@ -117,7 +117,9 @@ namespace functional_fx_suite::effects::melt
             const auto weight = static_cast<float>(luma_weight);
             const auto vary = static_cast<float>(variation);
             const auto longest = static_cast<float>(amount);
-            const auto sway_per_px = static_cast<float>(amount > 0.0 ? wobble / amount : 0.0);
+            // drips too short to see don't sway: dividing by a vanishing Amount would overflow to infinity
+            constexpr double SHORTEST = 1e-6;
+            const auto sway_per_px = static_cast<float>(amount > SHORTEST ? wobble / amount : 0.0);
             const std::array<float, 2> dn{static_cast<float>(down[0]), static_cast<float>(down[1])};
             const std::array<float, 2> ac{static_cast<float>(across[0]), static_cast<float>(across[1])};
             const float* plane = lumas.view().data;
